@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Coins,
+  HelpCircle,
   Send,
   ShieldAlert,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   buildChatSavedEntry,
   type ChatTransactionState,
 } from './ChatTransactionCard.tsx';
+import { ChatFaqPanel } from './ChatFaqPanel.tsx';
 import { ZardLogo } from './ZardLogo.tsx';
 import { ZardPetAvatar } from './ZardPetAvatar.tsx';
 
@@ -97,6 +99,7 @@ export function AdvisorView({
   const [chatItems, setChatItems] = useState<ChatLogItem[]>([]);
   const [localSending, setLocalSending] = useState(false);
   const [pendingTxNotice, setPendingTxNotice] = useState<string | null>(null);
+  const [showFaq, setShowFaq] = useState(false);
 
   const hasPendingTx = hasPendingChatTransaction(chatItems);
 
@@ -359,6 +362,21 @@ export function AdvisorView({
 
             <button
               type="button"
+              onClick={() => setShowFaq((prev) => !prev)}
+              aria-expanded={showFaq}
+              aria-label="Frequently Asked Questions"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                showFaq
+                  ? 'border-teal-700/40 bg-teal-50 text-teal-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27]'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
+              <span>FAQ</span>
+            </button>
+
+            <button
+              type="button"
               disabled={busy}
               onClick={() => void onRunAnalysis()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
@@ -415,6 +433,8 @@ export function AdvisorView({
           </div>
         </form>
       </section>
+
+      {showFaq && <ChatFaqPanel onClose={() => setShowFaq(false)} />}
 
       {/* Interactive Chat / Quick Logging Feed */}
       {chatItems.length > 0 && (

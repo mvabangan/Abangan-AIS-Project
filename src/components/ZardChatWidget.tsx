@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowUpRight, Send, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, HelpCircle, Send, X } from 'lucide-react';
 import type {
   AdvisorResponse,
   BudgetEntry,
@@ -20,6 +20,7 @@ import {
   buildChatSavedEntry,
   type ChatTransactionState,
 } from './ChatTransactionCard.tsx';
+import { ChatFaqPanel } from './ChatFaqPanel.tsx';
 import { ZardLogo } from './ZardLogo.tsx';
 import { ZardPetAvatar } from './ZardPetAvatar.tsx';
 
@@ -88,6 +89,7 @@ export function ZardChatWidget({
   const [isSending, setIsSending] = useState(false);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [pendingTxNotice, setPendingTxNotice] = useState<string | null>(null);
+  const [showFaq, setShowFaq] = useState(false);
 
   const hasPendingTx = hasPendingChatTransaction(turns);
 
@@ -100,6 +102,7 @@ export function ZardChatWidget({
   const submitMessage = async (messageText: string) => {
     const trimmed = messageText.trim();
     if (!trimmed || isSending) return;
+    setShowFaq(false);
 
     const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const parsedTx = parseChatTransaction(trimmed, categories, getTodayIsoDate());
@@ -320,6 +323,21 @@ export function ZardChatWidget({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                onClick={() => setShowFaq((prev) => !prev)}
+                aria-expanded={showFaq}
+                title="Frequently Asked Questions"
+                aria-label="Frequently Asked Questions"
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  showFaq
+                    ? 'bg-teal-50 text-teal-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                    : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#16221f] dark:hover:text-slate-100'
+                }`}
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
+                <span>FAQ</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   onOpenFullAdvice();
                   onToggleOpen(false);
@@ -343,7 +361,9 @@ export function ZardChatWidget({
 
           {/* Messages Body */}
           <div className="max-h-[360px] min-h-[220px] flex-1 space-y-3 overflow-y-auto p-4 text-sm">
-            {turns.length === 0 ? (
+            {showFaq ? (
+              <ChatFaqPanel compact onClose={() => setShowFaq(false)} />
+            ) : turns.length === 0 ? (
               <div className="space-y-3">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 dark:border-[#1f302b] dark:bg-[#0d1412] dark:text-slate-300">
                   Hi! I&apos;m Zard. Ask me about your store&apos;s cash, loans, or savings—or type something like <strong className="text-slate-900 dark:text-slate-100">&ldquo;1000 sales&rdquo;</strong> or <strong className="text-slate-900 dark:text-slate-100">&ldquo;250 gas&rdquo;</strong> to log it quickly.

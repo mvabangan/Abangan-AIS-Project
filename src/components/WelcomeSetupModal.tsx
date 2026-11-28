@@ -68,7 +68,7 @@ export function WelcomeSetupModal({
                   setStoreName(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="e.g., Maria's Corner Store"
+                placeholder="e.g., MaVe's Store"
                 className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 dark:border-[#243833] dark:bg-[#0b1110] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-500/20"
               />
             </div>
