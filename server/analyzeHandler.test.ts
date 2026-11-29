@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SYSTEM_INSTRUCTION,
+  buildAdvisorPromptContext,
   buildAdvisorPromptText,
   formatSavingsGoalsForPrompt,
   processAnalyzeRequest,
+  reconcileAdvisorResponseMetrics,
   sanitizeAnalyzePayload,
 } from './analyzeHandler.ts';
+import type { AdvisorResponse } from '../src/types/advisor.ts';
 
 test('sanitizeAnalyzePayload defaults cadence to all_time and preserves valid cadences', () => {
   assert.equal(sanitizeAnalyzePayload({}).cadence, 'all_time');
@@ -14,6 +17,13 @@ test('sanitizeAnalyzePayload defaults cadence to all_time and preserves valid ca
   assert.equal(sanitizeAnalyzePayload({ cadence: 'daily' }).cadence, 'daily');
   assert.equal(sanitizeAnalyzePayload({ cadence: 'weekly' }).cadence, 'weekly');
   assert.equal(sanitizeAnalyzePayload({ cadence: 'invalid' }).cadence, 'all_time');
+});
+
+test('SYSTEM_INSTRUCTION enforces savings cash-flow rule, short warm wording, and weekly safe savings guidance', () => {
+  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Deposit as Money In'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Withdrawal as Money Out'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('safely saved each week without hurting store needs'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Even when cash flow or transaction entries are empty or zero'));
 });
 
 test('formatSavingsGoalsForPrompt computes remaining balance and preserves target date', () => {
@@ -65,7 +75,133 @@ test('buildAdvisorPromptText enforces savings goal awareness even when cash flow
   assert.ok(prompt.includes('2500 PHP of 10000 PHP target (7500 PHP remaining, target date 2027-01-31)'));
   assert.ok(prompt.includes('0.00 remaining'));
   assert.ok(prompt.includes('sales and expense entries are needed to calculate a safe savings contribution schedule'));
-  assert.ok(SYSTEM_INSTRUCTION.includes('Even when cash flow or transaction entries are empty or zero'));
+});
+
+test('buildAdvisorPromptContext treats Savings Deposit as Money In and avoids reporting 0.00 when deposit is logged', () => {
+  const payload = sanitizeAnalyzePayload({
+    businessName: "MaVe's Store",
+    cadence: 'all_time',
+    selectedDate: '2026-11-29',
+    currency: 'PHP',
+    entries: [
+      {
+        id: 'e-dep-1',
+        dateLabel: '2026-11-29',
+        category: 'savings_deposit',
+        description: 'Initial deposit to Emergency Fund',
+        amount: 1000,
+        savingsGoalId: 'g-emergency',
+      },
+    ],
+    loans: [],
+    savingsGoals: [
+      {
+        id: 'g-emergency',
+        name: 'Emergency Fund',
+        targetAmount: 5000,
+        currentAmount: 1000,
+      },
+    ],
+    userQuestion: 'How much cash is left over and how much can I save each week?',
+  });
+
+  const { promptText, summary } = buildAdvisorPromptContext(payload, '2026-11-29');
+  assert.equal(summary.savingsDepositsFromLedger, 1000);
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 1000);
+  assert.ok(promptText.includes('Savings Deposits (Money In — ADDS to Money Left Over): 1000.00 PHP'));
+  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 1000.00 PHP'));
+  assert.ok(promptText.includes('do NOT report 0.00 remaining'));
+  assert.ok(!promptText.includes('is currently absent or zero'));
+  assert.ok(promptText.includes('1000 PHP of 5000 PHP target (4000 PHP remaining)'));
+});
+
+test('buildAdvisorPromptContext matches dashboard Money Left Over with sales, expenses, loan payments, deposit, and withdrawal', () => {
+  const payload = sanitizeAnalyzePayload({
+    businessName: "MaVe's Store",
+    cadence: 'all_time',
+    selectedDate: '2026-11-29',
+    currency: 'PHP',
+    entries: [
+      { id: '1', dateLabel: '2026-11-29', category: 'income', description: 'Daily sales', amount: 4000 },
+      { id: '2', dateLabel: '2026-11-29', category: 'inventory', description: 'Restock', amount: 1200 },
+      { id: '3', dateLabel: '2026-11-29', category: 'operating', description: 'Electricity', amount: 300 },
+      { id: '4', dateLabel: '2026-11-29', category: 'savings_deposit', description: 'Deposit', amount: 500, savingsGoalId: 'g1' },
+      { id: '5', dateLabel: '2026-11-29', category: 'savings_withdrawal', description: 'Withdrawal', amount: 200, savingsGoalId: 'g1' },
+    ],
+    loans: [
+      {
+        id: 'loan-1',
+        lenderName: 'Co-op',
+        remainingBalance: 3000,
+        paymentPerPeriod: 500,
+        cadence: 'weekly',
+        interestNote: '2%',
+      },
+    ],
+    savingsGoals: [
+      { id: 'g1', name: 'Freezer', targetAmount: 10000, currentAmount: 300 },
+    ],
+  });
+
+  const { promptText, summary } = buildAdvisorPromptContext(payload, '2026-11-29');
+  // 4000 sales - 1200 supplies - 300 bills - 0 recorded loan + 500 deposit - 200 withdrawal = 2800
+  assert.equal(summary.existingLoanPayments, 0);
+  assert.equal(summary.scheduledLoanObligations, 500);
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 2800);
+  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 2800.00 PHP'));
+  assert.ok(promptText.includes('Upcoming Scheduled Loan Obligations (store need to protect): 500.00 PHP'));
+});
+
+test('reconcileAdvisorResponseMetrics enforces deterministic Money Left Over and zeroes out-of-scope metrics', () => {
+  const payload = sanitizeAnalyzePayload({
+    businessName: "MaVe's Store",
+    cadence: 'all_time',
+    selectedDate: '2026-11-29',
+    currency: 'PHP',
+    entries: [
+      { id: '1', dateLabel: '2026-11-29', category: 'savings_deposit', description: 'Saved cash', amount: 1500 },
+    ],
+  });
+  const { summary } = buildAdvisorPromptContext(payload, '2026-11-29');
+
+  const staleModelResponse: AdvisorResponse = {
+    out_of_scope: false,
+    scope_explanation: '',
+    period_cadence: 'weekly',
+    currency: 'USD',
+    executive_summary: 'Short warm advice.',
+    calculated_metrics: {
+      total_income: 0,
+      inventory_costs: 0,
+      operating_expenses: 0,
+      household_draw: 0,
+      existing_loan_payments: 0,
+      net_cash_flow_after_loans: 0,
+      debt_to_income_percent: 0,
+      recommended_emergency_buffer_target: 0,
+    },
+    data_completeness: 'partial',
+    assumptions: [],
+    cash_flow_guidance: 'Short cash guidance.',
+    micro_loan_guidance: 'Short loan guidance.',
+    emergency_buffer_plan: 'Short savings plan.',
+    action_steps: [{ priority: 'High', action: 'Log sales', rationale: 'Helps set weekly savings.' }],
+    disclaimer: 'Informational only.',
+  };
+
+  const reconciled = reconcileAdvisorResponseMetrics(staleModelResponse, summary, payload);
+  assert.equal(reconciled.currency, 'PHP');
+  assert.equal(reconciled.period_cadence, 'all_time');
+  assert.equal(reconciled.calculated_metrics.net_cash_flow_after_loans, 1500);
+
+  const outOfScope = reconcileAdvisorResponseMetrics(
+    { ...staleModelResponse, out_of_scope: true, scope_explanation: 'Outside store scope.' },
+    summary,
+    payload,
+  );
+  assert.equal(outOfScope.calculated_metrics.net_cash_flow_after_loans, 0);
+  assert.equal(outOfScope.data_completeness, 'insufficient');
+  assert.deepEqual(outOfScope.action_steps, []);
 });
 
 test('buildAdvisorPromptText in all_time mode filters entries cumulatively up to selectedDate', () => {

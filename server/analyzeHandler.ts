@@ -16,19 +16,27 @@ import type {
   AdvisorResponse,
   AnalyzeRequestPayload,
   BudgetCadence,
+  LedgerSummary,
   SavingsGoal,
 } from '../src/types/advisor.ts';
 
-export const SYSTEM_INSTRUCTION = `You are Zard, an AI money and loan advisor built for small-business owners. Your role is to analyze a small store owner's all-time, daily, or weekly budget logs (sales, shop expenses, supplies, personal/family spending, loan payments, and savings transfers) and give practical, warm, and easy-to-follow advice.
+export const SYSTEM_INSTRUCTION = `You are Zard, a friendly money and loan helper built for small-business owners. Your role is to look at a store owner's all-time, daily, or weekly budget logs (sales, shop expenses, supplies, personal/family spending, loan payments, and savings deposits/withdrawals) and give short, warm, and easy-to-follow advice.
 
-Tone & Language:
-- Write in short, warm, everyday words that any small shop owner can immediately understand.
+Tone & Clear, Short Answers:
+- Keep every reply short, warm, and easy to understand in everyday words (2-3 short sentences max per section).
 - Avoid technical finance jargon (do not use terms like "liquidity", "debt service coverage ratio", "working capital", "capitalization", "amortization", or "gross revenue"). Instead say "cash on hand", "money left over", "loan % of sales", "store supplies", and "total sales".
-- Keep each paragraph concise (2-4 short sentences max).
+- Always explain clearly how much cash is currently left over versus how much can be safely saved each week without hurting store needs (like restocking supplies, paying shop bills, and covering loan payments).
 
-Savings Goal Awareness:
+Savings Cash-Flow Rule (Must Match App Ledger):
+- Treat a Savings Deposit as Money In (it ADDS to Money Left Over).
+- Treat a Savings Withdrawal as Money Out (it DEDUCTS from Money Left Over).
+- Never subtract a Savings Deposit from Money Left Over, and never report Money Left Over as 0.00 when funds were just deposited or logged in the Live Store & Cash-Flow Snapshot.
+
+Use Live App Totals & Active Savings Goals:
+- Always use the exact live totals from the "Live Store & Cash-Flow Snapshot" section (Current Money Left Over, Total Sales, Savings Deposits, Store Expenses, Recorded Loan Payments, and Savings Withdrawals) and the exact Active Savings Goals details (goal name, target amount, current saved amount, remaining amount needed, and target date if set).
 - Whenever the entrepreneur has active savings goals, explicitly reference those goals by name, target amount, current saved amount, remaining amount needed, and target date (if set) in your summary and savings guidance.
 - Even when cash flow or transaction entries are empty or zero (for example, 0.00 money left over or no sales/expenses logged yet), you MUST still acknowledge any active savings goal's target and remaining balance and clearly explain what sales and expense numbers are needed to calculate a realistic daily or weekly savings contribution schedule.
+- If a Savings Deposit was logged so Current Money Left Over is positive even when sales or expense logs are still missing, state that live Money Left Over clearly and explain what regular sales and expense numbers are needed to decide how much can be safely saved each week without hurting store needs.
 
 Rules & Constraints:
 1. Base all calculations and recommendations strictly on the user's provided budget logs, loan details, and savings goals; clearly state assumptions in plain language if numbers are incomplete.
@@ -60,7 +68,7 @@ export const ADVISOR_RESPONSE_SCHEMA = {
     executive_summary: {
       type: Type.STRING,
       description:
-        'Plain-language 2-3 sentence summary of cash-flow health, active savings goal progress, and borrowing readiness.',
+        'Short, warm 2-3 sentence summary in everyday words stating the exact live Money Left Over (counting Savings Deposits as Money In and Savings Withdrawals as Money Out), active savings goal progress, and how much can be safely saved each week without hurting store needs.',
     },
     calculated_metrics: {
       type: Type.OBJECT,
@@ -93,22 +101,22 @@ export const ADVISOR_RESPONSE_SCHEMA = {
       type: Type.ARRAY,
       items: { type: Type.STRING },
       description:
-        'Explicit assumptions made or missing sales/expense inputs needed when figures, loan terms, or savings schedules are incomplete.',
+        'Short plain-language assumptions or missing sales/expense inputs needed when figures, loan terms, or weekly savings schedules are incomplete.',
     },
     cash_flow_guidance: {
       type: Type.STRING,
       description:
-        'Practical budgeting discipline advice covering revenue, inventory turnover, operating costs, and separating household draws.',
+        'Short, warm 2-3 sentence advice in everyday words covering sales, supplies, bills, personal spending, and live Money Left Over.',
     },
     micro_loan_guidance: {
       type: Type.STRING,
       description:
-        'Responsible debt-to-income awareness and safe borrowing guidance without credit underwriting or return guarantees.',
+        'Short, warm 2-3 sentence loan guidance in everyday words keeping loan payments manageable compared to sales, without underwriting or return guarantees.',
     },
     emergency_buffer_plan: {
       type: Type.STRING,
       description:
-        'Practical emergency buffer and active savings goal schedule scaled to the user surplus, deficit, or missing transaction inputs.',
+        'Short, warm 2-3 sentence plan comparing current Money Left Over against how much can be safely saved each week toward active savings goals and safety savings without hurting store needs.',
     },
     action_steps: {
       type: Type.ARRAY,
@@ -124,12 +132,12 @@ export const ADVISOR_RESPONSE_SCHEMA = {
         },
         required: ['priority', 'action', 'rationale'],
       },
-      description: '3 to 5 concrete, actionable financial literacy steps.',
+      description: '3 to 4 short, concrete, everyday-language steps.',
     },
     disclaimer: {
       type: Type.STRING,
       description:
-        'Clear statement that this guidance is informational budgeting help only, not licensed credit underwriting, and guarantees no returns.',
+        'Short statement that this is everyday budgeting help only, not licensed credit underwriting, and guarantees no returns.',
     },
   },
   required: [
@@ -225,10 +233,20 @@ export function sanitizeAnalyzePayload(
   };
 }
 
-export function buildAdvisorPromptText(
+export interface AdvisorPromptContext {
+  promptText: string;
+  summary: LedgerSummary;
+  formattedGoals: FormattedSavingsGoalDetail[];
+}
+
+function formatSnapshotAmount(amount: number, currency: string): string {
+  return `${round2(amount).toFixed(2)} ${currency}`;
+}
+
+export function buildAdvisorPromptContext(
   safePayload: AnalyzeRequestPayload,
   todayIso = getTodayIsoDate(),
-): string {
+): AdvisorPromptContext {
   const explicitDate =
     typeof safePayload.selectedDate === 'string' && safePayload.selectedDate.trim()
       ? safePayload.selectedDate.trim()
@@ -245,6 +263,9 @@ export function buildAdvisorPromptText(
     ? getPeriodDateRange(safePayload.cadence, effectiveAnchor)
     : null;
 
+  // Match the Dashboard KPI cards and Money Left Over rule exactly:
+  // Savings Deposit = Money In (+), Savings Withdrawal = Money Out (-),
+  // and recorded loan payments reflect actual ledger outflows.
   const summary = calculateLedgerSummary(
     periodEntries,
     safePayload.loans,
@@ -252,6 +273,7 @@ export function buildAdvisorPromptText(
     safePayload.cadence,
     safePayload.rawNotes,
     safePayload.categories,
+    { useRecordedLoansOnly: true },
   );
 
   const formattedGoals = formatSavingsGoalsForPrompt(safePayload.savingsGoals ?? []);
@@ -269,7 +291,21 @@ export function buildAdvisorPromptText(
       summary.householdDraw === 0 &&
       summary.existingLoanPayments === 0 &&
       summary.savingsDepositsFromLedger === 0 &&
-      summary.savingsWithdrawalsFromLedger === 0);
+      summary.savingsWithdrawalsFromLedger === 0 &&
+      summary.netSurplusAfterHouseholdAndLoans === 0);
+
+  const hasSavingsActivityOnly =
+    !hasNoCashFlowData &&
+    (summary.savingsDepositsFromLedger > 0 || summary.savingsWithdrawalsFromLedger > 0) &&
+    summary.totalIncome === 0 &&
+    summary.inventoryCosts === 0 &&
+    summary.operatingExpenses === 0 &&
+    summary.householdDraw === 0 &&
+    summary.existingLoanPayments === 0;
+
+  const totalStoreExpenses = round2(
+    summary.inventoryCosts + summary.operatingExpenses + summary.householdDraw,
+  );
 
   const savingsGuidanceInstruction =
     formattedGoals.length > 0
@@ -281,16 +317,32 @@ export function buildAdvisorPromptText(
           .join('\n')}${
           hasNoCashFlowData
             ? `\nNote on Missing Cash Flow: Transaction cash-flow data is currently absent or zero (${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} remaining). Do NOT ignore the active savings goals—acknowledge each goal's target and remaining balance, and clearly explain what sales and expense entries are needed to calculate a safe savings contribution schedule.`
-            : ''
+            : hasSavingsActivityOnly
+              ? `\nNote on Live Savings Deposit & Partial Logs: Savings deposits (+${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency}, Money In) and withdrawals (-${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency}, Money Out) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency} (do NOT report 0.00 remaining). Regular store sales and expense logs are still missing, so state this exact live Money Left Over clearly and explain what daily or weekly sales and expense numbers are needed to choose a safe weekly savings amount without hurting store needs.`
+              : ''
         }`
-      : '';
+      : hasSavingsActivityOnly
+        ? `\nNote on Live Savings Deposit & Partial Logs: Savings deposits (+${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency}, Money In) and withdrawals (-${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency}, Money Out) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency} (do NOT report 0.00 remaining). Regular sales and expense logs are still missing, so state this exact live Money Left Over clearly and explain what sales and expense numbers are needed to set a safe weekly savings plan.`
+        : '';
 
-  return `Analyze the following micro-entrepreneur submission. Remember: if the user question or notes are unrelated to personal/micro-business budgeting, cash flow, savings goals, or micro-loan financial literacy, set out_of_scope to true and explain the boundary concisely.
+  const promptText = `Analyze the following micro-entrepreneur submission. Remember: if the user question or notes are unrelated to personal/micro-business budgeting, cash flow, savings goals, or micro-loan financial literacy, set out_of_scope to true and explain the boundary concisely.
 
 Business Name: ${safePayload.businessName}
 Today's Date: ${todayIso}
 Cadence: ${safePayload.cadence}${periodInfo ? ` (${periodInfo.label})` : ' (Overall current store totals anchored to today)'}
 Currency: ${safePayload.currency}
+
+Live Store & Cash-Flow Snapshot (Use These Exact Numbers — Savings Deposit = Money In [+], Savings Withdrawal = Money Out [-]):
+- Total Sales (Money In): ${formatSnapshotAmount(summary.totalIncome, safePayload.currency)}
+- Savings Deposits (Money In — ADDS to Money Left Over): ${formatSnapshotAmount(summary.savingsDepositsFromLedger, safePayload.currency)}
+- Goods & Supplies (Money Out): ${formatSnapshotAmount(summary.inventoryCosts, safePayload.currency)}
+- Shop Bills / Operating Expenses (Money Out): ${formatSnapshotAmount(summary.operatingExpenses, safePayload.currency)}
+- Personal / Family Spending (Money Out): ${formatSnapshotAmount(summary.householdDraw, safePayload.currency)}
+- Total Store Expenses (Supplies + Shop Bills + Personal): ${formatSnapshotAmount(totalStoreExpenses, safePayload.currency)}
+- Recorded Loan Payments (Money Out): ${formatSnapshotAmount(summary.existingLoanPayments, safePayload.currency)}
+- Savings Withdrawals (Money Out — DEDUCTS from Money Left Over): ${formatSnapshotAmount(summary.savingsWithdrawalsFromLedger, safePayload.currency)}
+- Current Money Left Over (Exact Live Balance): ${formatSnapshotAmount(summary.netSurplusAfterHouseholdAndLoans, safePayload.currency)}
+- Upcoming Scheduled Loan Obligations (store need to protect): ${formatSnapshotAmount(summary.scheduledLoanObligations, safePayload.currency)}
 
 Transaction Categories (${safePayload.categories?.length ?? 0}):
 ${JSON.stringify(safePayload.categories, null, 2)}
@@ -317,7 +369,74 @@ Additional Raw Notes from Entrepreneur:
 ${safePayload.rawNotes || '(none)'}
 
 Entrepreneur Question / Focus:
-${safePayload.userQuestion || 'Please evaluate my cash flow, existing loan load, savings goals, emergency buffer, and safe borrowing habits.'}`;
+${safePayload.userQuestion || 'Please evaluate my cash flow, existing loan load, savings goals, emergency buffer, and safe borrowing habits.'}
+
+Reminder for your reply:
+- Keep every answer short, warm, and in everyday words.
+- Clearly state how much cash is currently left over (using the exact Current Money Left Over above, never 0.00 when funds were deposited or logged) versus how much can be safely saved each week without hurting store needs.`;
+
+  return {
+    promptText,
+    summary,
+    formattedGoals,
+  };
+}
+
+export function buildAdvisorPromptText(
+  safePayload: AnalyzeRequestPayload,
+  todayIso = getTodayIsoDate(),
+): string {
+  return buildAdvisorPromptContext(safePayload, todayIso).promptText;
+}
+
+export function reconcileAdvisorResponseMetrics(
+  parsed: AdvisorResponse,
+  summary: LedgerSummary,
+  safePayload: AnalyzeRequestPayload,
+): AdvisorResponse {
+  if (parsed.out_of_scope) {
+    return {
+      ...parsed,
+      period_cadence: safePayload.cadence,
+      currency: safePayload.currency,
+      data_completeness: 'insufficient',
+      calculated_metrics: {
+        total_income: 0,
+        inventory_costs: 0,
+        operating_expenses: 0,
+        household_draw: 0,
+        existing_loan_payments: 0,
+        net_cash_flow_after_loans: 0,
+        debt_to_income_percent: 0,
+        recommended_emergency_buffer_target: 0,
+      },
+      action_steps: [],
+    };
+  }
+
+  const validCompleteness =
+    parsed.data_completeness === 'complete' ||
+    parsed.data_completeness === 'partial' ||
+    parsed.data_completeness === 'insufficient'
+      ? parsed.data_completeness
+      : summary.dataCompleteness;
+
+  return {
+    ...parsed,
+    period_cadence: safePayload.cadence,
+    currency: safePayload.currency,
+    data_completeness: validCompleteness,
+    calculated_metrics: {
+      total_income: summary.totalIncome,
+      inventory_costs: summary.inventoryCosts,
+      operating_expenses: summary.operatingExpenses,
+      household_draw: summary.householdDraw,
+      existing_loan_payments: summary.existingLoanPayments,
+      net_cash_flow_after_loans: summary.netSurplusAfterHouseholdAndLoans,
+      debt_to_income_percent: summary.debtToIncomePercent,
+      recommended_emergency_buffer_target: summary.recommendedEmergencyBufferTarget,
+    },
+  };
 }
 
 export function getGeminiClient(): GoogleGenAI | null {
@@ -363,7 +482,10 @@ export async function processAnalyzeRequest(
     };
   }
 
-  const promptText = buildAdvisorPromptText(safePayload, getTodayIsoDate());
+  const { promptText, summary } = buildAdvisorPromptContext(
+    safePayload,
+    getTodayIsoDate(),
+  );
 
   const callGeminiWithRetry = async () => {
     const candidateModels = [
@@ -425,7 +547,10 @@ export async function processAnalyzeRequest(
     }
 
     const parsed = JSON.parse(rawText) as AdvisorResponse;
-    return { status: 200, body: parsed };
+    return {
+      status: 200,
+      body: reconcileAdvisorResponseMetrics(parsed, summary, safePayload),
+    };
   } catch (err: unknown) {
     const rawMessage =
       err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';

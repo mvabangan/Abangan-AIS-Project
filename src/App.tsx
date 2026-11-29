@@ -808,7 +808,11 @@ export default function App() {
       cadence: workspace.cadence,
       selectedDate:
         explicitQuestionDate ??
-        (workspace.cadence === 'all_time' ? selectedDate : undefined),
+        (workspace.cadence === 'all_time'
+          ? activeTab === 'dashboard'
+            ? selectedDate
+            : todayIso
+          : undefined),
       currency: workspace.currency,
       entries: workspace.entries,
       categories: workspace.categories,
