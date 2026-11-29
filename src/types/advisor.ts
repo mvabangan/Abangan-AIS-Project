@@ -1,4 +1,4 @@
-export type BudgetCadence = 'daily' | 'weekly';
+export type BudgetCadence = 'all_time' | 'daily' | 'weekly';
 
 export type LoanCadence = 'daily' | 'weekly' | 'monthly';
 

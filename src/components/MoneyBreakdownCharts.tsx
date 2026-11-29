@@ -38,7 +38,9 @@ export function MoneyBreakdownCharts({
     summary.inventoryCosts +
     summary.operatingExpenses +
     summary.householdDraw +
-    summary.existingLoanPayments;
+    summary.existingLoanPayments +
+    summary.savingsWithdrawalsFromLedger;
+  const totalMoneyIn = summary.totalIncome + summary.savingsDepositsFromLedger;
 
   const maxCategoryAmount = Math.max(...slices.map((s) => s.amount), 1);
 
@@ -71,8 +73,13 @@ export function MoneyBreakdownCharts({
             Where Your Money Goes
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {cadence === 'daily' ? 'Daily' : 'Weekly'}: {periodLabel} · Safety savings goal (
-            {cadence === 'weekly' ? '4 wks' : '14 days'}):{' '}
+            {cadence === 'all_time'
+              ? 'All-Time'
+              : cadence === 'daily'
+                ? 'Daily'
+                : 'Weekly'}
+            : {periodLabel} · Safety savings goal (
+            {cadence === 'daily' ? '14 days' : '4 wks'}):{' '}
             {formatCurrency(summary.recommendedEmergencyBufferTarget, currency)}
           </p>
         </div>
@@ -95,7 +102,7 @@ export function MoneyBreakdownCharts({
         </div>
       </div>
 
-      {summary.totalIncome === 0 && totalOutflows === 0 && slices.length === 0 ? (
+      {totalMoneyIn === 0 && totalOutflows === 0 && slices.length === 0 ? (
         <div
           className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-6 text-center text-xs text-slate-500 dark:border-[#1f302b] dark:bg-[#0d1412] dark:text-slate-400"
           data-testid="chart-empty"
@@ -145,10 +152,10 @@ export function MoneyBreakdownCharts({
                 </svg>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Total Sales
+                    {summary.savingsDepositsFromLedger > 0 ? 'Money In' : 'Total Sales'}
                   </span>
                   <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                    {formatCurrency(summary.totalIncome, currency)}
+                    {formatCurrency(totalMoneyIn, currency)}
                   </span>
                 </div>
               </div>

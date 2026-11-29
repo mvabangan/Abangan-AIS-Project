@@ -577,7 +577,12 @@ export function AdvisorView({
                 {result.out_of_scope ? 'Outside Advisor Scope' : 'Zard Store Advice'}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="capitalize">{result.period_cadence} tracking</span>
+              <span className="capitalize">
+                {result.period_cadence === 'all_time'
+                  ? 'All-time'
+                  : result.period_cadence}{' '}
+                tracking
+              </span>
               <span aria-hidden="true">·</span>
               <span className="capitalize">
                 Numbers: {result.data_completeness}

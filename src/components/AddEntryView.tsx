@@ -262,7 +262,8 @@ export function AddEntryView({
               Record Money In or Money Out
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Choose whether money came in or went out for your {cadence} tracking log.
+              Choose whether money came in or went out for your{' '}
+              {cadence === 'all_time' ? 'all-time' : cadence} tracking log.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

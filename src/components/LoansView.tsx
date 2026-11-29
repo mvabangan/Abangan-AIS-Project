@@ -60,7 +60,9 @@ export function LoansView({
   const [lenderName, setLenderName] = useState('');
   const [remainingBalance, setRemainingBalance] = useState('');
   const [paymentPerPeriod, setPaymentPerPeriod] = useState('');
-  const [loanCadence, setLoanCadence] = useState<LoanCadence>(cadence);
+  const [loanCadence, setLoanCadence] = useState<LoanCadence>(
+    cadence === 'daily' ? 'daily' : 'weekly',
+  );
   const [termMonths, setTermMonths] = useState('6');
   const [nextDueDate, setNextDueDate] = useState(() => offsetIsoDate(7));
   const [interestNote, setInterestNote] = useState('');
@@ -803,7 +805,8 @@ export function LoansView({
               Check If a New Loan Fits
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Type a possible loan below to see live how it changes your {cadence} money left over. Zard Money Advice includes any numbers here automatically.
+              Type a possible loan below to see live how it changes your{' '}
+              {cadence === 'daily' ? 'daily' : cadence === 'weekly' ? 'weekly' : 'all-time'} money left over. Chat with Zard includes any numbers here automatically.
             </p>
           </div>
           <button

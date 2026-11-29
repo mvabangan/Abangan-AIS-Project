@@ -286,7 +286,7 @@ test('getMonthCalendarGrid builds full 7-column weeks for November 2026', () => 
   assert.equal(grid[30].inCurrentMonth, false);
 });
 
-test('getPeriodDateRange and filterEntriesForPeriod isolate Daily date and 7-day Weekly window', () => {
+test('getPeriodDateRange and filterEntriesForPeriod isolate All-Time up to selected date, Daily date, and 7-day Weekly window', () => {
   const entries: BudgetEntry[] = [
     { id: 'e1', dateLabel: '2026-11-20', category: 'income', description: 'Too old for week ending 27', amount: 1000 },
     { id: 'e2', dateLabel: '2026-11-21', category: 'income', description: 'Start of 7-day window', amount: 2000 },
@@ -294,6 +294,20 @@ test('getPeriodDateRange and filterEntriesForPeriod isolate Daily date and 7-day
     { id: 'e4', dateLabel: '2026-11-27', category: 'income', description: 'Today sales', amount: 3500 },
     { id: 'e5', dateLabel: '2026-11-28', category: 'income', description: 'Future date excluded', amount: 900 },
   ];
+
+  const allTimeRange25 = getPeriodDateRange('all_time', '2026-11-25');
+  assert.equal(allTimeRange25.startIso, '');
+  assert.equal(allTimeRange25.endIso, '2026-11-25');
+  assert.equal(allTimeRange25.label, 'Up to Nov 25, 2026');
+
+  const allTime20 = filterEntriesForPeriod(entries, 'all_time', '2026-11-20');
+  assert.deepEqual(allTime20.map((e) => e.id), ['e1']);
+
+  const allTime25 = filterEntriesForPeriod(entries, 'all_time', '2026-11-25');
+  assert.deepEqual(allTime25.map((e) => e.id), ['e1', 'e2', 'e3']);
+
+  const allTime27 = filterEntriesForPeriod(entries, 'all_time', '2026-11-27');
+  assert.deepEqual(allTime27.map((e) => e.id), ['e1', 'e2', 'e3', 'e4']);
 
   const dailyRange = getPeriodDateRange('daily', '2026-11-27');
   assert.equal(dailyRange.startIso, '2026-11-27');
@@ -748,7 +762,7 @@ test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, withdraw
   assert.equal(clamped[0].currentAmount, 0);
 });
 
-test('calculateLedgerSummary separates savings transfers from Store Sales and Shop Bills while updating Money Left Over', () => {
+test('calculateLedgerSummary, sparklines, status text, and breakdown slices treat Savings Deposit as Money In (+) and Savings Withdrawal as Money Out (-)', () => {
   const entries: BudgetEntry[] = [
     { id: '1', dateLabel: '2026-11-28', category: 'income', description: 'Store sales', amount: 8000 },
     { id: '2', dateLabel: '2026-11-28', category: 'inventory', description: 'Supplies', amount: 2000 },
@@ -756,7 +770,7 @@ test('calculateLedgerSummary separates savings transfers from Store Sales and Sh
     { id: '4', dateLabel: '2026-11-28', category: 'savings_withdrawal', description: 'Transfer back', amount: 300, savingsGoalId: 'g-1' },
   ];
 
-  const summary = calculateLedgerSummary(entries, [], emptyProposed, 'daily', '', DEFAULT_CATEGORIES, {
+  const summary = calculateLedgerSummary(entries, [], emptyProposed, 'all_time', '', DEFAULT_CATEGORIES, {
     useRecordedLoansOnly: true,
   });
 
@@ -765,8 +779,34 @@ test('calculateLedgerSummary separates savings transfers from Store Sales and Sh
   assert.equal(summary.operatingExpenses, 0);
   assert.equal(summary.savingsDepositsFromLedger, 1000);
   assert.equal(summary.savingsWithdrawalsFromLedger, 300);
-  // 8000 - 2000 - 1000 + 300 = 5300
-  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 5300);
+  // 8000 - 2000 + 1000 (Money In) - 300 (Money Out) = 6700
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 6700);
+
+  const spark = buildSummarySparklines(entries, '2026-11-28', DEFAULT_CATEGORIES, 7);
+  assert.equal(spark.surplus[6], 6700);
+
+  const slices = buildMoneyBreakdownSlices(entries, DEFAULT_CATEGORIES, summary, 5);
+  assert.ok(!slices.some((s) => s.id === 'savings_deposit'), 'Savings Deposit is Money In, not an outflow slice');
+  const withdrawSlice = slices.find((s) => s.id === 'savings_withdrawal');
+  assert.ok(withdrawSlice, 'Savings Withdrawal appears as a Money Out slice');
+  assert.equal(withdrawSlice.amount, 300);
+  const surplusSlice = slices.find((s) => s.id === 'surplus');
+  assert.equal(surplusSlice?.amount, 6700);
+
+  const depositOnlySummary = calculateLedgerSummary(
+    [{ id: 'sd', dateLabel: '2026-11-28', category: 'savings_deposit', description: 'Deposit', amount: 500, savingsGoalId: 'g-1' }],
+    [],
+    emptyProposed,
+    'all_time',
+    '',
+    DEFAULT_CATEGORIES,
+    { useRecordedLoansOnly: true },
+  );
+  assert.equal(depositOnlySummary.netSurplusAfterHouseholdAndLoans, 500);
+  assert.equal(
+    getFriendlyPeriodStatusText(depositOnlySummary, 'all_time', 1),
+    'No expenses logged up to this date',
+  );
 });
 
 test('parseChatTransaction handles savings deposit, savings withdrawal, and ambiguous savings keyword', () => {

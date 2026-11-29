@@ -404,27 +404,29 @@ export function ZardPetModal({
                   <div
                     key={item.id}
                     data-testid={`shop-item-${item.id}`}
-                    className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${
+                    className={`flex h-full items-start gap-3 rounded-xl border p-3.5 transition-colors ${
                       isEquipped
                         ? 'border-teal-600 bg-teal-50/40 dark:border-emerald-500 dark:bg-emerald-950/30'
                         : 'border-slate-200 bg-white dark:border-[#1f302b] dark:bg-[#0d1412]'
                     }`}
                   >
                     <ShopItemPreview item={item} className="h-14 w-14 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="truncate text-xs font-semibold text-slate-900 dark:text-slate-50">
-                          {item.name}
-                        </h4>
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
-                          {isOwned ? 'Owned' : `${item.price} pts`}
-                        </span>
+                    <div className="flex h-full min-w-0 flex-1 flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="truncate text-xs font-semibold text-slate-900 dark:text-slate-50">
+                            {item.name}
+                          </h4>
+                          <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                            {isOwned ? 'Owned' : `${item.price} pts`}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          {item.description}
+                        </p>
                       </div>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.description}
-                      </p>
 
-                      <div className="mt-2">
+                      <div className="mt-2.5 pt-1">
                         {isOwned ? (
                           <button
                             type="button"

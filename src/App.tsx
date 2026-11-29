@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Coins, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
-import { createSampleStoreData, EMPTY_STORE_DATA } from './data/sampleStore.ts';
+import { EMPTY_STORE_DATA } from './data/sampleStore.ts';
 import { AddEntryView } from './components/AddEntryView.tsx';
 import { AdvisorView } from './components/AdvisorView.tsx';
 import { LedgerView } from './components/LedgerView.tsx';
@@ -195,7 +195,12 @@ function loadInitialWorkspace(): PersistedWorkspace {
         typeof parsed.businessName === 'string' && parsed.businessName.trim()
           ? parsed.businessName
           : fallback.businessName,
-      cadence: parsed.cadence === 'daily' ? 'daily' : 'weekly',
+      cadence:
+        parsed.cadence === 'daily' ||
+        parsed.cadence === 'weekly' ||
+        parsed.cadence === 'all_time'
+          ? parsed.cadence
+          : 'all_time',
       currency: parsed.currency ?? fallback.currency,
       entries: parsedEntries,
       categories: normalizedCategories,
@@ -787,24 +792,6 @@ export default function App() {
     });
   };
 
-  const handleFillSampleData = () => {
-    const sample = createSampleStoreData();
-    setSelectedDate(getTodayIsoDate());
-    setWorkspace((prev) => ({
-      ...prev,
-      ...sample,
-      loans: syncLoansWithEntries(sample.loans, sample.entries),
-      savingsGoals: syncSavingsGoalsWithEntries(
-        sample.savingsGoals,
-        sample.entries,
-        sample.categories,
-      ),
-      hasCompletedSetup: true,
-      advisorResult: null,
-    }));
-    setAnalysisError(null);
-  };
-
   const requestAdvisorAnalysis = async (
     questionOverride?: string,
   ): Promise<AdvisorResponse> => {
@@ -819,7 +806,9 @@ export default function App() {
     const payload: AnalyzeRequestPayload = {
       businessName: workspace.businessName,
       cadence: workspace.cadence,
-      selectedDate: explicitQuestionDate ?? undefined,
+      selectedDate:
+        explicitQuestionDate ??
+        (workspace.cadence === 'all_time' ? selectedDate : undefined),
       currency: workspace.currency,
       entries: workspace.entries,
       categories: workspace.categories,
@@ -1006,7 +995,6 @@ export default function App() {
               onUpdateEntry={handleUpdateEntry}
               onDeleteEntry={handleRequestDeleteEntry}
               onClearEntries={handleClearEntries}
-              onLoadSampleData={handleFillSampleData}
               onGoToAddEntry={() => setActiveTab('add_entry')}
               onGoToLoans={() => setActiveTab('loans')}
               onGoToSavings={() => setActiveTab('savings')}
@@ -1222,21 +1210,26 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Zard Lizard Mascot Chat Bubble */}
-      <ZardChatWidget
-        isOpen={chatOpen}
-        onToggleOpen={setChatOpen}
-        onAskAdvisor={(q) => requestAdvisorAnalysis(q)}
-        onOpenFullAdvice={() => setActiveTab('advisor')}
-        currency={workspace.currency}
-        categories={workspace.categories}
-        loans={workspace.loans}
-        savingsGoals={workspace.savingsGoals}
-        onAddEntry={handleAddEntry}
-        showPetOnChatBubble={workspace.showPetOnChatBubble}
-        equippedAccessoryId={workspace.equippedAccessoryId}
-        equippedBackdropId={workspace.equippedBackdropId}
-      />
+      {/* Floating Zard Lizard Mascot Chat Bubble (hidden when already on Chat with Zard) */}
+      {activeTab !== 'advisor' && (
+        <ZardChatWidget
+          isOpen={chatOpen}
+          onToggleOpen={setChatOpen}
+          onAskAdvisor={(q) => requestAdvisorAnalysis(q)}
+          onOpenFullAdvice={() => {
+            setChatOpen(false);
+            setActiveTab('advisor');
+          }}
+          currency={workspace.currency}
+          categories={workspace.categories}
+          loans={workspace.loans}
+          savingsGoals={workspace.savingsGoals}
+          onAddEntry={handleAddEntry}
+          showPetOnChatBubble={workspace.showPetOnChatBubble}
+          equippedAccessoryId={workspace.equippedAccessoryId}
+          equippedBackdropId={workspace.equippedBackdropId}
+        />
+      )}
     </div>
   );
 }

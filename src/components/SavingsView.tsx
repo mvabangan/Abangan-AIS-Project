@@ -205,14 +205,16 @@ export function SavingsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onGoToAddEntry}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Deposit / Withdraw</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            {savingsGoals.length > 0 && (
+              <button
+                type="button"
+                onClick={onGoToAddEntry}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Deposit / Withdraw</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               disabled={atGoalLimit}

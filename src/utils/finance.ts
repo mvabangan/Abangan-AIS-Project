@@ -278,6 +278,14 @@ export function getPeriodDateRange(
     ? anchorDateIso.trim()
     : getTodayIsoDate();
 
+  if (cadence === 'all_time') {
+    return {
+      startIso: '',
+      endIso: safeAnchor,
+      label: `Up to ${formatCalendarDate(safeAnchor)}`,
+    };
+  }
+
   if (cadence === 'daily') {
     return {
       startIso: safeAnchor,
@@ -312,6 +320,9 @@ export function filterEntriesForPeriod(
   return entries.filter((entry) => {
     const d = (entry.dateLabel ?? '').trim();
     if (!isIsoDateString(d)) return false;
+    if (cadence === 'all_time') {
+      return d <= endIso;
+    }
     return d >= startIso && d <= endIso;
   });
 }
@@ -533,16 +544,18 @@ export function normalizeLoanPaymentToCadence(
   loan: LoanObligation,
   targetCadence: BudgetCadence,
 ): number {
+  const effectiveTarget: 'daily' | 'weekly' =
+    targetCadence === 'daily' ? 'daily' : 'weekly';
   const amt = Math.max(0, Number(loan.paymentPerPeriod) || 0);
-  if (loan.cadence === targetCadence) return amt;
+  if (loan.cadence === effectiveTarget) return amt;
   if (loan.cadence === 'daily') {
-    return targetCadence === 'weekly' ? round2(amt * 7) : amt;
+    return effectiveTarget === 'weekly' ? round2(amt * 7) : amt;
   }
   if (loan.cadence === 'weekly') {
-    return targetCadence === 'daily' ? round2(amt / 7) : amt;
+    return effectiveTarget === 'daily' ? round2(amt / 7) : amt;
   }
   // Monthly loan normalized to daily (~30 days/month) or weekly (~7/30 of monthly)
-  if (targetCadence === 'daily') {
+  if (effectiveTarget === 'daily') {
     return round2(amt / 30);
   }
   return round2((amt * 7) / 30);
@@ -805,19 +818,25 @@ export function getFriendlyPeriodStatusText(
   cadence: BudgetCadence,
   periodEntryCount: number,
 ): string {
-  const scope = cadence === 'daily' ? 'for this date' : 'for this week';
+  const scope =
+    cadence === 'all_time'
+      ? 'up to this date'
+      : cadence === 'daily'
+        ? 'for this date'
+        : 'for this week';
 
   if (periodEntryCount === 0 || summary.dataCompleteness === 'insufficient') {
     return `No entries logged ${scope}`;
   }
 
-  const hasIncome = summary.totalIncome > 0 || summary.savingsWithdrawalsFromLedger > 0;
+  const hasIncome =
+    summary.totalIncome > 0 || summary.savingsDepositsFromLedger > 0;
   const hasAnyExpense =
     summary.inventoryCosts > 0 ||
     summary.operatingExpenses > 0 ||
     summary.householdDraw > 0 ||
     summary.loanPaymentsFromLedger > 0 ||
-    summary.savingsDepositsFromLedger > 0;
+    summary.savingsWithdrawalsFromLedger > 0;
 
   if (!hasIncome && hasAnyExpense) {
     return `No sales logged ${scope}`;
@@ -831,7 +850,8 @@ export function getFriendlyPeriodStatusText(
     hasIncome &&
     summary.inventoryCosts === 0 &&
     summary.operatingExpenses === 0 &&
-    summary.savingsDepositsFromLedger === 0
+    summary.householdDraw === 0 &&
+    summary.savingsWithdrawalsFromLedger === 0
   ) {
     return `No shop expenses logged ${scope}`;
   }
@@ -862,7 +882,6 @@ export function buildSummarySparklines(
   const salesByDate = new Map<string, number>();
   const expensesByDate = new Map<string, number>();
   const loanPaymentsByDate = new Map<string, number>();
-  const householdByDate = new Map<string, number>();
   const savingsNetByDate = new Map<string, number>();
 
   for (let i = safeDays - 1; i >= 0; i--) {
@@ -871,7 +890,6 @@ export function buildSummarySparklines(
     salesByDate.set(iso, 0);
     expensesByDate.set(iso, 0);
     loanPaymentsByDate.set(iso, 0);
-    householdByDate.set(iso, 0);
     savingsNetByDate.set(iso, 0);
   }
 
@@ -881,9 +899,9 @@ export function buildSummarySparklines(
     const amount = Math.max(0, Number(entry.amount) || 0);
     const meta = getCategoryMeta(entry.category, categories);
     const savingsKind = isSavingsCategory(entry.category, categories);
-    if (savingsKind === 'withdrawal') {
+    if (savingsKind === 'deposit') {
       savingsNetByDate.set(iso, round2((savingsNetByDate.get(iso) ?? 0) + amount));
-    } else if (savingsKind === 'deposit') {
+    } else if (savingsKind === 'withdrawal') {
       savingsNetByDate.set(iso, round2((savingsNetByDate.get(iso) ?? 0) - amount));
     } else if (meta.flow === 'income') {
       salesByDate.set(iso, round2((salesByDate.get(iso) ?? 0) + amount));
@@ -891,8 +909,6 @@ export function buildSummarySparklines(
       const bucket = meta.costBucket ?? (entry.category as string);
       if (bucket === 'loan_payment') {
         loanPaymentsByDate.set(iso, round2((loanPaymentsByDate.get(iso) ?? 0) + amount));
-      } else if (bucket === 'household') {
-        householdByDate.set(iso, round2((householdByDate.get(iso) ?? 0) + amount));
       } else {
         expensesByDate.set(iso, round2((expensesByDate.get(iso) ?? 0) + amount));
       }
@@ -906,7 +922,6 @@ export function buildSummarySparklines(
     round2(
       sales[idx] -
         expenses[idx] -
-        (householdByDate.get(d) ?? 0) -
         loanPayments[idx] +
         (savingsNetByDate.get(d) ?? 0),
     ),
@@ -993,8 +1008,8 @@ export function calculateLedgerSummary(
     inventoryCosts -
     operatingExpenses -
     householdDraw -
-    existingLoanPayments -
-    savingsDepositsFromLedger +
+    existingLoanPayments +
+    savingsDepositsFromLedger -
     savingsWithdrawalsFromLedger;
 
   const debtToIncomePercent =
@@ -1011,7 +1026,7 @@ export function calculateLedgerSummary(
         ? 100
         : 0;
 
-  const bufferMultiplier = cadence === 'weekly' ? 4 : 14;
+  const bufferMultiplier = cadence === 'daily' ? 14 : 4;
   const essentialPeriodOutflow =
     inventoryCosts + operatingExpenses + existingLoanPayments;
   const recommendedEmergencyBufferTarget = round2(
@@ -1042,9 +1057,11 @@ export function calculateLedgerSummary(
     }
     if (inventoryCosts === 0 && operatingExpenses === 0) {
       missingDataNotes.push(
-        cadence === 'daily'
-          ? 'No supplies or shop bills logged for this date yet.'
-          : 'No supplies or shop bills logged for this week yet.',
+        cadence === 'all_time'
+          ? 'No supplies or shop bills logged up to this date yet.'
+          : cadence === 'daily'
+            ? 'No supplies or shop bills logged for this date yet.'
+            : 'No supplies or shop bills logged for this week yet.',
       );
     }
     if (householdDraw === 0) {
@@ -1203,7 +1220,12 @@ function getSliceVisual(
       strokeHex: '#DC2626',
     };
   }
-  if (id === 'savings_deposit' || costBucket === 'savings_deposit') {
+  if (
+    id === 'savings_withdrawal' ||
+    costBucket === 'savings_withdrawal' ||
+    id === 'savings_deposit' ||
+    costBucket === 'savings_deposit'
+  ) {
     return {
       barColorClass: 'bg-teal-500 dark:bg-teal-400',
       strokeHex: '#14B8A6',
@@ -1231,10 +1253,8 @@ export function buildMoneyBreakdownSlices(
     for (const entry of entries) {
       const amount = Math.max(0, Number(entry.amount) || 0);
       if (amount <= 0) continue;
-      const savingsKind = isSavingsCategory(entry.category, categories);
-      if (savingsKind === 'withdrawal') continue;
       const meta = getCategoryMeta(entry.category, categories);
-      if (meta.flow !== 'expense' && savingsKind !== 'deposit') continue;
+      if (meta.flow !== 'expense') continue;
       expenseTotalsByCat.set(
         meta.id,
         round2((expenseTotalsByCat.get(meta.id) ?? 0) + amount),
@@ -1284,12 +1304,12 @@ export function buildMoneyBreakdownSlices(
         costBucket: 'loan_payment',
       });
     }
-    if (summary.savingsDepositsFromLedger > 0) {
+    if (summary.savingsWithdrawalsFromLedger > 0) {
       rawItems.push({
-        id: 'savings_deposit',
-        label: 'Savings Deposit',
-        amount: summary.savingsDepositsFromLedger,
-        costBucket: 'savings_deposit',
+        id: 'savings_withdrawal',
+        label: 'Savings Withdrawal',
+        amount: summary.savingsWithdrawalsFromLedger,
+        costBucket: 'savings_withdrawal',
       });
     }
   }
@@ -1327,7 +1347,8 @@ export function buildMoneyBreakdownSlices(
   }
 
   const sliceAmountSum = finalItems.reduce((sum, item) => sum + item.amount, 0);
-  const compositionBase = Math.max(summary.totalIncome, sliceAmountSum, 1);
+  const totalInflow = summary.totalIncome + summary.savingsDepositsFromLedger;
+  const compositionBase = Math.max(totalInflow, sliceAmountSum, 1);
 
   let customIdx = 0;
   return finalItems.map((item) => {
@@ -1339,6 +1360,7 @@ export function buildMoneyBreakdownSlices(
       item.id !== 'operating' &&
       item.id !== 'household' &&
       item.id !== 'loan_payment' &&
+      item.id !== 'savings_withdrawal' &&
       item.id !== 'savings_deposit'
     ) {
       customIdx += 1;

@@ -60,7 +60,6 @@ interface LedgerViewProps {
   onUpdateEntry: (entry: BudgetEntry) => void;
   onDeleteEntry: (id: string) => void;
   onClearEntries: () => void;
-  onLoadSampleData: () => void;
   onGoToAddEntry: () => void;
   onGoToLoans: () => void;
   onGoToSavings: () => void;
@@ -85,7 +84,6 @@ export function LedgerView({
   onUpdateEntry,
   onDeleteEntry,
   onClearEntries,
-  onLoadSampleData,
   onGoToAddEntry,
   onGoToLoans,
   onGoToSavings,
@@ -338,7 +336,12 @@ export function LedgerView({
             </h2>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span className="font-medium text-slate-700 dark:text-slate-200 font-mono tabular-nums">
-                {cadence === 'daily' ? 'Daily' : 'Weekly'} · {periodLabel}
+                {cadence === 'all_time'
+                  ? 'All-Time'
+                  : cadence === 'daily'
+                    ? 'Daily'
+                    : 'Weekly'}{' '}
+                · {periodLabel}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
@@ -360,6 +363,18 @@ export function LedgerView({
               aria-label="Tracking period"
               className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-[#243833] dark:bg-[#0b1110]"
             >
+              <button
+                type="button"
+                onClick={() => onChangeCadence('all_time')}
+                aria-pressed={cadence === 'all_time'}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  cadence === 'all_time'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-emerald-600 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                }`}
+              >
+                All-Time
+              </button>
               <button
                 type="button"
                 onClick={() => onChangeCadence('daily')}
@@ -393,8 +408,12 @@ export function LedgerView({
       <section aria-label="Store money summary" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
           <span className="font-medium text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-            Showing {cadence === 'daily' ? 'Daily' : 'Weekly (7-day)'} totals for{' '}
-            {periodLabel}
+            Showing{' '}
+            {cadence === 'all_time'
+              ? `All-Time cumulative totals (${periodLabel})`
+              : cadence === 'daily'
+                ? `Daily totals for ${periodLabel}`
+                : `Weekly (7-day) totals for ${periodLabel}`}
           </span>
           <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {periodEntryCount} {periodEntryCount === 1 ? 'transaction' : 'transactions'} · 7-day sparklines
@@ -402,7 +421,7 @@ export function LedgerView({
         </div>
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-          <article className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
+          <article className="flex h-full flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Total Sales
@@ -416,12 +435,14 @@ export function LedgerView({
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 tabular-nums">
               {formatCurrency(summary.totalIncome, currency)}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-              Money coming in
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {summary.savingsDepositsFromLedger > 0
+                ? `+${formatCurrency(summary.savingsDepositsFromLedger, currency)} savings in`
+                : 'Money coming in'}
             </p>
           </article>
 
-          <article className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
+          <article className="flex h-full flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Store Expenses
@@ -433,16 +454,27 @@ export function LedgerView({
               />
             </div>
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 tabular-nums">
-              {formatCurrency(summary.inventoryCosts + summary.operatingExpenses, currency)}
+              {formatCurrency(
+                summary.inventoryCosts +
+                  summary.operatingExpenses +
+                  summary.householdDraw,
+                currency,
+              )}
             </p>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               <span>Supplies {formatCurrency(summary.inventoryCosts, currency)}</span>
               <span aria-hidden="true">·</span>
               <span>Bills {formatCurrency(summary.operatingExpenses, currency)}</span>
+              {summary.householdDraw > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Personal {formatCurrency(summary.householdDraw, currency)}</span>
+                </>
+              )}
             </p>
           </article>
 
-          <article className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
+          <article className="flex h-full flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Loan Payments
@@ -469,7 +501,7 @@ export function LedgerView({
             </p>
           </article>
 
-          <article className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
+          <article className="flex h-full flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Money Left Over
@@ -491,8 +523,10 @@ export function LedgerView({
             >
               {formatCurrency(summary.netSurplusAfterHouseholdAndLoans, currency)}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-              After home spending &amp; loans
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {summary.savingsWithdrawalsFromLedger > 0
+                ? `-${formatCurrency(summary.savingsWithdrawalsFromLedger, currency)} savings out`
+                : 'After expenses, loans & savings'}
             </p>
           </article>
         </div>
@@ -851,9 +885,9 @@ export function LedgerView({
               No sales or expenses recorded yet
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Use Record Transaction to log money coming in or going out—or fill sample data to try it out.
+              Use Record Transaction to log money coming in or going out for your store.
             </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-4 flex items-center justify-center">
               <button
                 type="button"
                 onClick={onGoToAddEntry}
@@ -861,13 +895,6 @@ export function LedgerView({
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Record First Transaction</span>
-              </button>
-              <button
-                type="button"
-                onClick={onLoadSampleData}
-                className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] whitespace-nowrap"
-              >
-                Fill Sample Data
               </button>
             </div>
           </div>
