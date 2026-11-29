@@ -25,6 +25,7 @@ import {
   getSavingsSummary,
   hasPendingChatTransaction,
   hasProposedLoanInput,
+  isGeneralCapabilityQuestion,
   mergeSystemCategories,
   normalizeLoanPaymentToCadence,
   paginateItems,
@@ -1041,6 +1042,18 @@ test('hasPendingChatTransaction detects confirming and needs_category transactio
     hasPendingChatTransaction([{ tx: { status: 'needs_category' } }]),
     true,
   );
+});
+
+test('isGeneralCapabilityQuestion detects general capability questions without hijacking store-number queries', () => {
+  assert.equal(isGeneralCapabilityQuestion('What can you advise with money?'), true);
+  assert.equal(isGeneralCapabilityQuestion('What can you help me with?'), true);
+  assert.equal(isGeneralCapabilityQuestion('How can you help my store?'), true);
+  assert.equal(isGeneralCapabilityQuestion('What can Zard do?'), true);
+
+  assert.equal(isGeneralCapabilityQuestion('How much cash is left over?'), false);
+  assert.equal(isGeneralCapabilityQuestion('Can I afford a new loan right now?'), false);
+  assert.equal(isGeneralCapabilityQuestion('What should I do with my savings goal?'), false);
+  assert.equal(isGeneralCapabilityQuestion(''), false);
 });
 
 

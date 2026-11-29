@@ -496,7 +496,7 @@ export function AdvisorView({
                         {item.answer.scope_explanation}
                       </p>
                     ) : (
-                      <p className="leading-relaxed">{item.answer.executive_summary}</p>
+                      <p className="leading-relaxed whitespace-pre-line">{item.answer.executive_summary}</p>
                     )}
                   </div>
                 )}

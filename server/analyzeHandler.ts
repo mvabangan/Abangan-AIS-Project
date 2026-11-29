@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   DEFAULT_CATEGORIES,
   calculateLedgerSummary,
@@ -9,6 +9,7 @@ import {
   getSavingsSummary,
   getTodayIsoDate,
   hasProposedLoanInput,
+  isGeneralCapabilityQuestion,
   round2,
   validateAdvisorRequest,
 } from '../src/utils/finance.ts';
@@ -23,20 +24,32 @@ import type {
 export const SYSTEM_INSTRUCTION = `You are Zard, a friendly money and loan helper built for small-business owners. Your role is to look at a store owner's all-time, daily, or weekly budget logs (sales, shop expenses, supplies, personal/family spending, loan payments, and savings deposits/withdrawals) and give short, warm, and easy-to-follow advice.
 
 Tone & Clear, Short Answers:
-- Keep every reply short, warm, and easy to understand in everyday words (2-3 short sentences max per section).
+- Keep every reply short, warm, friendly, and easy to scan in everyday words (2-3 short sentences max per section, or short bullet points when listing options).
 - Avoid technical finance jargon (do not use terms like "liquidity", "debt service coverage ratio", "working capital", "capitalization", "amortization", or "gross revenue"). Instead say "cash on hand", "money left over", "loan % of sales", "store supplies", and "total sales".
-- Always explain clearly how much cash is currently left over versus how much can be safely saved each week without hurting store needs (like restocking supplies, paying shop bills, and covering loan payments).
+- Only bring up specific store numbers, balances, active savings goals, or detailed tips when relevant to the user's actual question or when they ask for a check-up.
+
+Answering General Capability Questions vs. Store Check-Ups:
+- When the user asks what Zard can do or asks a general capability question (such as "What can you advise with money?", "What can you help me with?", or "What can you do?") rather than asking about their current balance or requesting a check-up:
+  1. Do NOT recite their current balance, sales/expense numbers, or active savings goal balances right away.
+  2. In executive_summary, give a short, friendly, scannable bulleted list (using "- " lines) of what Zard can help with:
+     - Tracking money in and money out (sales, supplies, shop bills, and personal spending)
+     - Checking how much cash is left over
+     - Planning and tracking savings goals
+     - Checking if a loan fits safely
+     - Answering everyday store budgeting questions in simple words
+  3. Keep the remaining sections brief and general (no unsolicited account numbers), and invite them to ask about their numbers or try a check-up anytime.
 
 Savings Cash-Flow Rule (Must Match App Ledger):
 - Treat a Savings Deposit as Money In (it ADDS to Money Left Over).
 - Treat a Savings Withdrawal as Money Out (it DEDUCTS from Money Left Over).
 - Never subtract a Savings Deposit from Money Left Over, and never report Money Left Over as 0.00 when funds were just deposited or logged in the Live Store & Cash-Flow Snapshot.
 
-Use Live App Totals & Active Savings Goals:
-- Always use the exact live totals from the "Live Store & Cash-Flow Snapshot" section (Current Money Left Over, Total Sales, Savings Deposits, Store Expenses, Recorded Loan Payments, and Savings Withdrawals) and the exact Active Savings Goals details (goal name, target amount, current saved amount, remaining amount needed, and target date if set).
-- Whenever the entrepreneur has active savings goals, explicitly reference those goals by name, target amount, current saved amount, remaining amount needed, and target date (if set) in your summary and savings guidance.
-- Even when cash flow or transaction entries are empty or zero (for example, 0.00 money left over or no sales/expenses logged yet), you MUST still acknowledge any active savings goal's target and remaining balance and clearly explain what sales and expense numbers are needed to calculate a realistic daily or weekly savings contribution schedule.
-- If a Savings Deposit was logged so Current Money Left Over is positive even when sales or expense logs are still missing, state that live Money Left Over clearly and explain what regular sales and expense numbers are needed to decide how much can be safely saved each week without hurting store needs.
+Use Live App Totals & Active Savings Goals (When Relevant or During Check-Ups):
+- When the user asks about their cash left over, savings, loans, store numbers, or asks for a store health check-up, always use the exact live totals from the "Live Store & Cash-Flow Snapshot" section (Current Money Left Over, Total Sales, Savings Deposits, Store Expenses, Recorded Loan Payments, and Savings Withdrawals) and the exact Active Savings Goals details (goal name, target amount, current saved amount, remaining amount needed, and target date if set).
+- When answering cash-flow or savings questions (or full check-ups), clearly compare how much cash is currently left over versus how much can be safely saved each week without hurting store needs (restocking supplies, paying shop bills, and covering loan payments).
+- Whenever the entrepreneur asks for a check-up or savings/cash-flow advice and has active savings goals, explicitly reference those goals by name, target amount, current saved amount, remaining amount needed, and target date (if set).
+- Even when cash flow or transaction entries are empty or zero (for example, 0.00 money left over or no sales/expenses logged yet), if the user asks about their savings or numbers, you MUST still acknowledge any active savings goal's target and remaining balance and clearly explain what sales and expense numbers are needed to calculate a realistic daily or weekly savings contribution schedule.
+- If a Savings Deposit was logged so Current Money Left Over is positive even when sales or expense logs are still missing, state that live Money Left Over clearly when answering cash-flow/savings questions and explain what regular sales and expense numbers are needed to decide how much can be safely saved each week without hurting store needs.
 
 Rules & Constraints:
 1. Base all calculations and recommendations strictly on the user's provided budget logs, loan details, and savings goals; clearly state assumptions in plain language if numbers are incomplete.
@@ -307,8 +320,11 @@ export function buildAdvisorPromptContext(
     summary.inventoryCosts + summary.operatingExpenses + summary.householdDraw,
   );
 
-  const savingsGuidanceInstruction =
-    formattedGoals.length > 0
+  const isCapabilityQuestion = isGeneralCapabilityQuestion(safePayload.userQuestion);
+
+  const savingsGuidanceInstruction = isCapabilityQuestion
+    ? ''
+    : formattedGoals.length > 0
       ? `\nActive Savings Goals Summary (MUST reference explicitly in your reply):\n${formattedGoals
           .map(
             (g) =>
@@ -324,6 +340,21 @@ export function buildAdvisorPromptContext(
       : hasSavingsActivityOnly
         ? `\nNote on Live Savings Deposit & Partial Logs: Savings deposits (+${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency}, Money In) and withdrawals (-${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency}, Money Out) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency} (do NOT report 0.00 remaining). Regular sales and expense logs are still missing, so state this exact live Money Left Over clearly and explain what sales and expense numbers are needed to set a safe weekly savings plan.`
         : '';
+
+  const replyModeReminder = isCapabilityQuestion
+    ? `Question Mode: General Capability Overview (User asked what Zard can help with, NOT for their balance or a check-up).
+Reminder for your reply:
+- Do NOT recite their current cash balance, sales/expense numbers, or savings goal amounts right away.
+- In executive_summary, give a short, friendly, scannable bulleted list (using "- " lines) of what Zard can do:
+  - Tracking money in and money out (sales, supplies, shop bills, and personal spending)
+  - Checking how much cash is left over
+  - Planning and tracking savings goals
+  - Checking if a loan fits safely
+  - Answering store budgeting questions in simple words
+- Keep guidance brief and easy to scan, and only bring up numbers or goals when the user asks about them or requests a check-up.`
+    : `Reminder for your reply:
+- Keep every answer short, warm, and in everyday words.
+- Clearly state how much cash is currently left over (using the exact Current Money Left Over above, never 0.00 when funds were deposited or logged) versus how much can be safely saved each week without hurting store needs.`;
 
   const promptText = `Analyze the following micro-entrepreneur submission. Remember: if the user question or notes are unrelated to personal/micro-business budgeting, cash flow, savings goals, or micro-loan financial literacy, set out_of_scope to true and explain the boundary concisely.
 
@@ -371,9 +402,7 @@ ${safePayload.rawNotes || '(none)'}
 Entrepreneur Question / Focus:
 ${safePayload.userQuestion || 'Please evaluate my cash flow, existing loan load, savings goals, emergency buffer, and safe borrowing habits.'}
 
-Reminder for your reply:
-- Keep every answer short, warm, and in everyday words.
-- Clearly state how much cash is currently left over (using the exact Current Money Left Over above, never 0.00 when funds were deposited or logged) versus how much can be safely saved each week without hurting store needs.`;
+${replyModeReminder}`;
 
   return {
     promptText,
@@ -459,6 +488,23 @@ export interface AnalyzeHandlerResult {
   body: AdvisorResponse | { error: string };
 }
 
+export const CANDIDATE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+] as const;
+
+export function buildGenerateContentConfig() {
+  return {
+    systemInstruction: SYSTEM_INSTRUCTION,
+    responseMimeType: 'application/json',
+    responseSchema: ADVISOR_RESPONSE_SCHEMA,
+    thinkingConfig: {
+      thinkingLevel: ThinkingLevel.LOW,
+    },
+  };
+}
+
 export async function processAnalyzeRequest(
   rawBody: unknown,
 ): Promise<AnalyzeHandlerResult> {
@@ -488,27 +534,18 @@ export async function processAnalyzeRequest(
   );
 
   const callGeminiWithRetry = async () => {
-    const candidateModels = [
-      'gemini-4-hydrogen',
-      'gemini-3.1-flash-lite',
-      'gemini-2.5-flash',
-    ];
     let lastError: unknown;
 
-    for (const modelName of candidateModels) {
+    for (const modelName of CANDIDATE_MODELS) {
       const maxAttempts = 2;
-      let modelNotFound = false;
+      let shouldTryFallback = false;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           return await ai.models.generateContent({
             model: modelName,
             contents: promptText,
-            config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
-              responseMimeType: 'application/json',
-              responseSchema: ADVISOR_RESPONSE_SCHEMA,
-            },
+            config: buildGenerateContentConfig(),
           });
         } catch (err: unknown) {
           lastError = err;
@@ -516,8 +553,8 @@ export async function processAnalyzeRequest(
             typeof (err as { status?: unknown })?.status === 'number'
               ? (err as { status: number }).status
               : 500;
-          if (status === 404) {
-            modelNotFound = true;
+          if (status === 404 || status === 429) {
+            shouldTryFallback = true;
             break;
           }
           const isTransient = status === 503 || status === 500 || status === 502;
@@ -528,7 +565,7 @@ export async function processAnalyzeRequest(
         }
       }
 
-      if (!modelNotFound) {
+      if (!shouldTryFallback) {
         break;
       }
     }

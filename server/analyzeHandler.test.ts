@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ThinkingLevel } from '@google/genai';
 import {
+  CANDIDATE_MODELS,
   SYSTEM_INSTRUCTION,
   buildAdvisorPromptContext,
   buildAdvisorPromptText,
+  buildGenerateContentConfig,
   formatSavingsGoalsForPrompt,
   processAnalyzeRequest,
   reconcileAdvisorResponseMetrics,
@@ -229,4 +232,35 @@ test('processAnalyzeRequest returns 400 on empty payload without requiring API k
   const result = await processAnalyzeRequest({});
   assert.equal(result.status, 400);
   assert.ok('error' in result.body);
+});
+
+test('CANDIDATE_MODELS prioritizes gemini-3.5-flash-lite without gemini-2.5-flash and uses low thinking level', () => {
+  assert.equal(CANDIDATE_MODELS[0], 'gemini-3.5-flash-lite');
+  assert.ok(!(CANDIDATE_MODELS as readonly string[]).includes('gemini-2.5-flash'));
+  const config = buildGenerateContentConfig();
+  assert.equal(config.thinkingConfig?.thinkingLevel, ThinkingLevel.LOW);
+  assert.equal(config.responseMimeType, 'application/json');
+  assert.equal(config.systemInstruction, SYSTEM_INSTRUCTION);
+});
+
+test('buildAdvisorPromptText uses General Capability Overview mode for capability questions without forcing balance recitation', () => {
+  const payload = sanitizeAnalyzePayload({
+    businessName: "MaVe's Store",
+    cadence: 'all_time',
+    selectedDate: '2026-11-29',
+    currency: 'PHP',
+    entries: [
+      { id: '1', dateLabel: '2026-11-29', category: 'income', description: 'Sales', amount: 1500 },
+    ],
+    savingsGoals: [
+      { id: 'g1', name: 'Emergency Fund', targetAmount: 5000, currentAmount: 1000 },
+    ],
+    userQuestion: 'What can you advise with money?',
+  });
+
+  const prompt = buildAdvisorPromptText(payload, '2026-11-29');
+  assert.ok(prompt.includes('Question Mode: General Capability Overview'));
+  assert.ok(prompt.includes('Do NOT recite their current cash balance'));
+  assert.ok(!prompt.includes('MUST reference explicitly in your reply'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Answering General Capability Questions vs. Store Check-Ups'));
 });

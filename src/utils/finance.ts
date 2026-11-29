@@ -1162,6 +1162,29 @@ export function validateAdvisorRequest(
   return { valid: true };
 }
 
+export function isGeneralCapabilityQuestion(question?: string): boolean {
+  const q = (question ?? '').trim().toLowerCase();
+  if (!q) return false;
+
+  if (
+    /\b(my\s+(cash|money|balance|sales|expenses|income|loan|loans|debt|savings|goal|goals|numbers|budget|profit)|left\s*over|afford|how\s+much|check[\s-]?up|store\s+health|evaluate\s+my)\b/i.test(
+      q,
+    )
+  ) {
+    return false;
+  }
+
+  return (
+    /\b(what|how)\s+(can|could|do)\s+(you|zard)\s+(help|advise|do|assist|offer|explain|track|guide)\b/i.test(
+      q,
+    ) ||
+    /\bwhat\s+(kind|sort|types?)\s+of\s+(money\s+)?(advice|help|things|questions)\b/i.test(
+      q,
+    ) ||
+    /\b(what\s+is\s+zard|who\s+are\s+you|how\s+does\s+zard\s+work)\b/i.test(q)
+  );
+}
+
 export interface MoneyBreakdownSlice {
   id: string;
   label: string;

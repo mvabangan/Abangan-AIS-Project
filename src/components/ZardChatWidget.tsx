@@ -12,6 +12,7 @@ import {
   formatCurrency,
   getTodayIsoDate,
   hasPendingChatTransaction,
+  isGeneralCapabilityQuestion,
   isSavingsCategory,
   parseChatTransaction,
 } from '../utils/finance.ts';
@@ -442,36 +443,40 @@ export function ZardChatWidget({
                         </>
                       ) : (
                         <>
-                          <p className="text-slate-800 dark:text-slate-200">
+                          <p className="text-slate-800 dark:text-slate-200 whitespace-pre-line">
                             {turn.answer.executive_summary}
                           </p>
-                          <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-200 pt-2 font-mono text-[11px] tabular-nums text-slate-600 dark:border-[#1f302b] dark:text-slate-400">
-                            <span>
-                              Left over:{' '}
-                              <strong className="text-slate-900 dark:text-slate-100">
-                                {formatCurrency(
-                                  turn.answer.calculated_metrics
-                                    .net_cash_flow_after_loans,
-                                  currency,
-                                )}
-                              </strong>
-                            </span>
-                            <span>
-                              Loan %:{' '}
-                              <strong className="text-slate-900 dark:text-slate-100">
-                                {
-                                  turn.answer.calculated_metrics
-                                    .debt_to_income_percent
-                                }
-                                %
-                              </strong>
-                            </span>
-                          </div>
-                          {turn.answer.action_steps.length > 0 && (
-                            <p className="border-t border-slate-200 pt-2 text-[11px] text-slate-600 dark:border-[#1f302b] dark:text-slate-400">
-                              <strong className="text-slate-800 dark:text-slate-200">Top tip:</strong>{' '}
-                              {turn.answer.action_steps[0].action}
-                            </p>
+                          {!isGeneralCapabilityQuestion(turn.question) && (
+                            <>
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-200 pt-2 font-mono text-[11px] tabular-nums text-slate-600 dark:border-[#1f302b] dark:text-slate-400">
+                                <span>
+                                  Left over:{' '}
+                                  <strong className="text-slate-900 dark:text-slate-100">
+                                    {formatCurrency(
+                                      turn.answer.calculated_metrics
+                                        .net_cash_flow_after_loans,
+                                      currency,
+                                    )}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Loan %:{' '}
+                                  <strong className="text-slate-900 dark:text-slate-100">
+                                    {
+                                      turn.answer.calculated_metrics
+                                        .debt_to_income_percent
+                                    }
+                                    %
+                                  </strong>
+                                </span>
+                              </div>
+                              {turn.answer.action_steps.length > 0 && (
+                                <p className="border-t border-slate-200 pt-2 text-[11px] text-slate-600 dark:border-[#1f302b] dark:text-slate-400">
+                                  <strong className="text-slate-800 dark:text-slate-200">Top tip:</strong>{' '}
+                                  {turn.answer.action_steps[0].action}
+                                </p>
+                              )}
+                            </>
                           )}
                         </>
                       )}
