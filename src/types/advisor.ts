@@ -6,6 +6,8 @@ export type CurrencyCode = 'PHP' | 'USD' | 'KES' | 'INR' | 'NGN';
 
 export type TransactionFlow = 'income' | 'expense';
 
+export type SavingsWithdrawalDestination = 'return_to_cash' | 'spend_from_savings';
+
 export type BuiltInEntryCategory =
   | 'income'
   | 'inventory'
@@ -13,7 +15,8 @@ export type BuiltInEntryCategory =
   | 'household'
   | 'loan_payment'
   | 'savings_deposit'
-  | 'savings_withdrawal';
+  | 'savings_withdrawal'
+  | 'savings_spend';
 
 export type EntryCategory = BuiltInEntryCategory | (string & {});
 
@@ -28,7 +31,8 @@ export interface CategoryDefinition {
     | 'household'
     | 'loan_payment'
     | 'savings_deposit'
-    | 'savings_withdrawal';
+    | 'savings_withdrawal'
+    | 'savings_spend';
 }
 
 export interface BudgetEntry {
@@ -40,6 +44,7 @@ export interface BudgetEntry {
   loanId?: string;
   loanName?: string;
   savingsGoalId?: string;
+  savingsDestination?: SavingsWithdrawalDestination;
 }
 
 export interface SavingsGoal {
@@ -101,6 +106,7 @@ export interface LedgerSummary {
   loanPaymentsFromLedger: number;
   savingsDepositsFromLedger: number;
   savingsWithdrawalsFromLedger: number;
+  savingsSpendFromLedger: number;
   scheduledLoanObligations: number;
   existingLoanPayments: number;
   netBusinessOperatingCashFlow: number;
@@ -147,6 +153,39 @@ export interface AdvisorResponse {
   disclaimer: string;
 }
 
+export type ReminderRecurrence = 'none' | 'weekly' | 'monthly' | 'monthly_days';
+
+export type ReminderEndCondition = 'never' | 'on_date' | 'after_count';
+
+export type ReminderOccurrenceStatus = 'upcoming' | 'paid' | 'overdue';
+
+export interface CalendarReminder {
+  id: string;
+  title: string;
+  amount?: number;
+  categoryId?: EntryCategory;
+  note?: string;
+  startDate: string;
+  leadDays: 0 | 1 | 3 | 7;
+  recurrence: ReminderRecurrence;
+  monthlyDays?: number[];
+  endCondition: ReminderEndCondition;
+  endDate?: string;
+  maxOccurrences?: number;
+  completedDates: string[];
+  skippedDates?: string[];
+  createdAt: string;
+}
+
+export interface ReminderOccurrence {
+  reminder: CalendarReminder;
+  occurrenceDate: string;
+  status: ReminderOccurrenceStatus;
+  daysUntilDue: number;
+  urgencyLabel: string;
+  inAlertWindow: boolean;
+}
+
 export interface AnalyzeRequestPayload {
   businessName: string;
   cadence: BudgetCadence;
@@ -157,6 +196,7 @@ export interface AnalyzeRequestPayload {
   dailyNotes?: Record<string, string>;
   loans: LoanObligation[];
   savingsGoals?: SavingsGoal[];
+  reminders?: CalendarReminder[];
   proposedLoan: ProposedLoan;
   rawNotes: string;
   userQuestion: string;

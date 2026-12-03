@@ -39,8 +39,8 @@ export function MoneyBreakdownCharts({
     summary.operatingExpenses +
     summary.householdDraw +
     summary.existingLoanPayments +
-    summary.savingsWithdrawalsFromLedger;
-  const totalMoneyIn = summary.totalIncome + summary.savingsDepositsFromLedger;
+    summary.savingsDepositsFromLedger;
+  const totalMoneyIn = summary.totalIncome + summary.savingsWithdrawalsFromLedger;
 
   const maxCategoryAmount = Math.max(...slices.map((s) => s.amount), 1);
 
@@ -152,7 +152,7 @@ export function MoneyBreakdownCharts({
                 </svg>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {summary.savingsDepositsFromLedger > 0 ? 'Money In' : 'Total Sales'}
+                    {summary.savingsWithdrawalsFromLedger > 0 ? 'Money In' : 'Total Sales'}
                   </span>
                   <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                     {formatCurrency(totalMoneyIn, currency)}

@@ -10,14 +10,18 @@ import {
   calculateLedgerSummary,
   canDeleteCategory,
   canDeleteSavingsGoal,
+  expandReminderOccurrences,
   extractExplicitDateFromText,
   filterEntriesForPeriod,
   formatCalendarDate,
   formatCurrency,
   formatFriendlyAdvisorError,
+  formatRecurrenceLabel,
   getDayBreakdown,
   getDaysUntilDue,
   getDueLoansAlertList,
+  getDueRemindersAlertList,
+  getEntryDisplayInfo,
   getFriendlyPeriodStatusText,
   getLoanPaymentHistory,
   getMonthCalendarGrid,
@@ -38,6 +42,7 @@ import {
 } from './finance.ts';
 import type {
   BudgetEntry,
+  CalendarReminder,
   CategoryDefinition,
   LoanObligation,
   ProposedLoan,
@@ -680,19 +685,23 @@ test('extractExplicitDateFromText detects explicit dates only when present and b
   assert.equal(spark.surplus[6], 1100);
 });
 
-test('mergeSystemCategories appends missing savings categories to older saved workspaces', () => {
+test('mergeSystemCategories migrates legacy savings flows to business-funded flows and appends missing categories', () => {
   const legacyCategories: CategoryDefinition[] = [
     { id: 'income', label: 'Store Sales', flow: 'income', isBuiltIn: true },
+    { id: 'savings_deposit', label: 'Savings Deposit', flow: 'income', isBuiltIn: true, costBucket: 'savings_deposit' },
+    { id: 'savings_withdrawal', label: 'Savings Withdrawal', flow: 'expense', isBuiltIn: true, costBucket: 'savings_withdrawal' },
+    { id: 'savings_spend', label: 'Savings Purchase', flow: 'expense', isBuiltIn: true, costBucket: 'savings_spend' },
     { id: 'cat-custom', label: 'Delivery Riders', flow: 'expense', isBuiltIn: false },
   ];
   const merged = mergeSystemCategories(legacyCategories);
-  assert.ok(merged.some((c) => c.id === 'savings_deposit' && c.flow === 'income' && c.isBuiltIn));
-  assert.ok(merged.some((c) => c.id === 'savings_withdrawal' && c.flow === 'expense' && c.isBuiltIn));
+  assert.ok(merged.some((c) => c.id === 'savings_deposit' && c.flow === 'expense' && c.isBuiltIn));
+  assert.ok(merged.some((c) => c.id === 'savings_withdrawal' && c.flow === 'income' && c.isBuiltIn));
+  assert.ok(!merged.some((c) => c.id === 'savings_spend'), 'savings_spend is hidden from selector dropdown');
   assert.ok(merged.some((c) => c.id === 'cat-custom'));
   assert.equal(merged.filter((c) => c.id === 'income').length, 1);
 });
 
-test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, withdrawals, edits, deletions, and clamping', () => {
+test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, Option A withdrawals, Option B savings purchases, deletions, and clamping', () => {
   assert.equal(MAX_SAVINGS_GOALS, 10);
 
   const goals: SavingsGoal[] = [
@@ -722,13 +731,24 @@ test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, withdraw
     savingsGoalId: 'g-1',
   };
 
-  const withdrawal1: BudgetEntry = {
+  const withdrawalOptionA: BudgetEntry = {
     id: 'sw-1',
     dateLabel: '2026-11-28',
     category: 'savings_withdrawal',
-    description: 'Urgent restock draw',
+    description: 'Return cash to till',
     amount: 400,
     savingsGoalId: 'g-1',
+    savingsDestination: 'return_to_cash',
+  };
+
+  const purchaseOptionB: BudgetEntry = {
+    id: 'ss-1',
+    dateLabel: '2026-11-28',
+    category: 'savings_spend',
+    description: 'Buy rice bags from savings',
+    amount: 600,
+    savingsGoalId: 'g-1',
+    savingsDestination: 'spend_from_savings',
   };
 
   // Deposit increases Emergency Fund from 2000 -> 3500
@@ -742,13 +762,20 @@ test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, withdraw
   assert.equal(summary.totalTarget, 30000);
   assert.equal(summary.percentComplete, 28);
 
-  // Withdrawal reduces Emergency Fund from 3500 -> 3100
-  const afterWithdraw = syncSavingsGoalsWithEntries(afterDeposit, [deposit1, withdrawal1]);
-  assert.equal(afterWithdraw[0].currentAmount, 3100);
+  // Option A withdrawal + Option B savings purchase both reduce Emergency Fund: 3500 - 400 - 600 = 2500
+  const afterBoth = syncSavingsGoalsWithEntries(afterDeposit, [
+    deposit1,
+    withdrawalOptionA,
+    purchaseOptionB,
+  ]);
+  assert.equal(afterBoth[0].currentAmount, 2500);
 
-  // Deleting deposit restores base minus withdrawal (2000 - 400 = 1600)
-  const afterDeleteDeposit = syncSavingsGoalsWithEntries(afterWithdraw, [withdrawal1]);
-  assert.equal(afterDeleteDeposit[0].currentAmount, 1600);
+  // Deleting deposit restores base minus withdrawals/spends (2000 - 400 - 600 = 1000)
+  const afterDeleteDeposit = syncSavingsGoalsWithEntries(afterBoth, [
+    withdrawalOptionA,
+    purchaseOptionB,
+  ]);
+  assert.equal(afterDeleteDeposit[0].currentAmount, 1000);
 
   // Over-withdrawal clamps cleanly at 0
   const hugeWithdrawal: BudgetEntry = {
@@ -763,12 +790,16 @@ test('syncSavingsGoalsWithEntries and getSavingsSummary track deposits, withdraw
   assert.equal(clamped[0].currentAmount, 0);
 });
 
-test('calculateLedgerSummary, sparklines, status text, and breakdown slices treat Savings Deposit as Money In (+) and Savings Withdrawal as Money Out (-)', () => {
+test('calculateLedgerSummary, sparklines, breakdown slices, day breakdown, and getEntryDisplayInfo implement business-funded savings and Option A/B', () => {
+  const goals: SavingsGoal[] = [
+    { id: 'g-1', name: 'Emergency Fund', targetAmount: 10000, currentAmount: 1300 },
+  ];
   const entries: BudgetEntry[] = [
     { id: '1', dateLabel: '2026-11-28', category: 'income', description: 'Store sales', amount: 8000 },
     { id: '2', dateLabel: '2026-11-28', category: 'inventory', description: 'Supplies', amount: 2000 },
     { id: '3', dateLabel: '2026-11-28', category: 'savings_deposit', description: 'Emergency stash', amount: 1000, savingsGoalId: 'g-1' },
-    { id: '4', dateLabel: '2026-11-28', category: 'savings_withdrawal', description: 'Transfer back', amount: 300, savingsGoalId: 'g-1' },
+    { id: '4', dateLabel: '2026-11-28', category: 'savings_withdrawal', description: 'Return to cash', amount: 300, savingsGoalId: 'g-1', savingsDestination: 'return_to_cash' },
+    { id: '5', dateLabel: '2026-11-28', category: 'savings_spend', description: 'Buy display shelf', amount: 500, savingsGoalId: 'g-1', savingsDestination: 'spend_from_savings' },
   ];
 
   const summary = calculateLedgerSummary(entries, [], emptyProposed, 'all_time', '', DEFAULT_CATEGORIES, {
@@ -780,19 +811,34 @@ test('calculateLedgerSummary, sparklines, status text, and breakdown slices trea
   assert.equal(summary.operatingExpenses, 0);
   assert.equal(summary.savingsDepositsFromLedger, 1000);
   assert.equal(summary.savingsWithdrawalsFromLedger, 300);
-  // 8000 - 2000 + 1000 (Money In) - 300 (Money Out) = 6700
-  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 6700);
+  assert.equal(summary.savingsSpendFromLedger, 500);
+  // 8000 sales - 2000 supplies - 1000 deposit (Money Out) + 300 Option A return (Money In) = 5300 (Option B 500 does NOT touch Money Left Over)
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 5300);
 
   const spark = buildSummarySparklines(entries, '2026-11-28', DEFAULT_CATEGORIES, 7);
-  assert.equal(spark.surplus[6], 6700);
+  assert.equal(spark.surplus[6], 5300);
+
+  const day = getDayBreakdown('2026-11-28', entries, DEFAULT_CATEGORIES, {});
+  assert.equal(day.incomeTotal, 8300); // 8000 sales + 300 Option A return
+  assert.equal(day.expenseTotal, 3000); // 2000 supplies + 1000 deposit (Option B excluded)
+  assert.equal(day.netTotal, 5300);
+  assert.equal(day.entries.length, 5); // Option B still appears in day entries list
 
   const slices = buildMoneyBreakdownSlices(entries, DEFAULT_CATEGORIES, summary, 5);
-  assert.ok(!slices.some((s) => s.id === 'savings_deposit'), 'Savings Deposit is Money In, not an outflow slice');
-  const withdrawSlice = slices.find((s) => s.id === 'savings_withdrawal');
-  assert.ok(withdrawSlice, 'Savings Withdrawal appears as a Money Out slice');
-  assert.equal(withdrawSlice.amount, 300);
+  assert.ok(!slices.some((s) => s.id === 'savings_withdrawal'), 'Option A Savings Withdrawal is Money In, not an outflow slice');
+  assert.ok(!slices.some((s) => s.id === 'savings_spend'), 'Option B Savings Purchase does not count as Money Out slice');
+  const depositSlice = slices.find((s) => s.id === 'savings_deposit');
+  assert.ok(depositSlice, 'Savings Deposit appears as a Money Out slice');
+  assert.equal(depositSlice.amount, 1000);
   const surplusSlice = slices.find((s) => s.id === 'surplus');
-  assert.equal(surplusSlice?.amount, 6700);
+  assert.equal(surplusSlice?.amount, 5300);
+
+  const optionBDisplay = getEntryDisplayInfo(entries[4], DEFAULT_CATEGORIES, [], goals);
+  assert.equal(optionBDisplay.isSavingsPurchase, true);
+  assert.equal(optionBDisplay.categoryLabel, 'Savings Purchase');
+  assert.equal(optionBDisplay.linkedLabel, 'Emergency Fund');
+  assert.equal(optionBDisplay.amountPrefix, '');
+  assert.equal(optionBDisplay.amountSuffix, ' (from savings)');
 
   const depositOnlySummary = calculateLedgerSummary(
     [{ id: 'sd', dateLabel: '2026-11-28', category: 'savings_deposit', description: 'Deposit', amount: 500, savingsGoalId: 'g-1' }],
@@ -803,14 +849,14 @@ test('calculateLedgerSummary, sparklines, status text, and breakdown slices trea
     DEFAULT_CATEGORIES,
     { useRecordedLoansOnly: true },
   );
-  assert.equal(depositOnlySummary.netSurplusAfterHouseholdAndLoans, 500);
+  assert.equal(depositOnlySummary.netSurplusAfterHouseholdAndLoans, -500);
   assert.equal(
     getFriendlyPeriodStatusText(depositOnlySummary, 'all_time', 1),
-    'No expenses logged up to this date',
+    'No sales logged up to this date',
   );
 });
 
-test('parseChatTransaction handles savings deposit, savings withdrawal, and ambiguous savings keyword', () => {
+test('parseChatTransaction handles savings deposit, savings withdrawal, Option B savings spend, and does not misclassify regular spend', () => {
   const deposit = parseChatTransaction('500 savings deposit', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(deposit);
   assert.equal(deposit.amount, 500);
@@ -823,6 +869,16 @@ test('parseChatTransaction handles savings deposit, savings withdrawal, and ambi
   const withdraw = parseChatTransaction('400 withdraw freezer', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(withdraw);
   assert.deepEqual(withdraw.matchedCategories.map((c) => c.id), ['savings_withdrawal']);
+  assert.equal(withdraw.suggestedSavingsDestination, undefined);
+
+  const spendFromSavings = parseChatTransaction('500 spend savings for shelf', DEFAULT_CATEGORIES, '2026-11-28');
+  assert.ok(spendFromSavings);
+  assert.deepEqual(spendFromSavings.matchedCategories.map((c) => c.id), ['savings_withdrawal']);
+  assert.equal(spendFromSavings.suggestedSavingsDestination, 'spend_from_savings');
+
+  const suppliesSpend = parseChatTransaction('500 spent on rice supplies', DEFAULT_CATEGORIES, '2026-11-28');
+  assert.ok(suppliesSpend);
+  assert.deepEqual(suppliesSpend.matchedCategories.map((c) => c.id), ['inventory']);
 
   const ambiguous = parseChatTransaction('500 savings', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(ambiguous);
@@ -841,7 +897,7 @@ test('parseChatTransaction handles savings deposit, savings withdrawal, and ambi
   );
 });
 
-test('validateTransactionLinks blocks loan payments without active loans and savings transfers without active savings goals', () => {
+test('validateTransactionLinks enforces loan checks, goal checks, withdrawal destination, goal balance cap, and Money Left Over deposit cap', () => {
   const paidOffLoan: LoanObligation = {
     id: 'l-paid',
     lenderName: 'Paid MFI',
@@ -864,6 +920,10 @@ test('validateTransactionLinks blocks loan payments without active loans and sav
     targetAmount: 10000,
     currentAmount: 1000,
   };
+  const entriesWithCash: BudgetEntry[] = [
+    { id: 'e-sale', dateLabel: '2026-11-28', category: 'income', description: 'Sales', amount: 2500 },
+    { id: 'e-exp', dateLabel: '2026-11-28', category: 'operating', description: 'Power bill', amount: 500 },
+  ]; // Available Money Left Over = 2000
 
   // No active loans blocks loan_payment
   const noLoanRes = validateTransactionLinks({
@@ -911,13 +971,83 @@ test('validateTransactionLinks blocks loan payments without active loans and sav
   assert.equal(noGoalWithdraw.valid, false);
   assert.equal(noGoalWithdraw.missingTarget, 'savings_goal');
 
-  // Passes when goal selected
+  // Deposit exceeding Money Left Over (2000) is blocked
+  const overDeposit = validateTransactionLinks({
+    categoryId: 'savings_deposit',
+    loans: [],
+    savingsGoals: [goal],
+    selectedSavingsGoalId: 'g-1',
+    amount: 2500,
+    entries: entriesWithCash,
+    entryDate: '2026-11-28',
+    currency: 'PHP',
+  });
+  assert.equal(overDeposit.valid, false);
+  assert.equal(overDeposit.missingTarget, 'savings_deposit_funds');
+
+  // Deposit <= Money Left Over passes
   assert.equal(
     validateTransactionLinks({
       categoryId: 'savings_deposit',
       loans: [],
       savingsGoals: [goal],
       selectedSavingsGoalId: 'g-1',
+      amount: 1500,
+      entries: entriesWithCash,
+      entryDate: '2026-11-28',
+      currency: 'PHP',
+    }).valid,
+    true,
+  );
+
+  // Withdrawal requires Option A or B destination when requireWithdrawalDestination is true
+  const missingDest = validateTransactionLinks({
+    categoryId: 'savings_withdrawal',
+    loans: [],
+    savingsGoals: [goal],
+    selectedSavingsGoalId: 'g-1',
+    amount: 500,
+    requireWithdrawalDestination: true,
+  });
+  assert.equal(missingDest.valid, false);
+  assert.equal(missingDest.missingTarget, 'savings_destination');
+
+  // Withdrawal exceeding goal saved balance (1000) is blocked
+  const overWithdraw = validateTransactionLinks({
+    categoryId: 'savings_withdrawal',
+    loans: [],
+    savingsGoals: [goal],
+    selectedSavingsGoalId: 'g-1',
+    amount: 1200,
+    savingsDestination: 'spend_from_savings',
+    requireWithdrawalDestination: true,
+    currency: 'PHP',
+  });
+  assert.equal(overWithdraw.valid, false);
+  assert.equal(overWithdraw.missingTarget, 'savings_goal_balance');
+
+  // Valid withdrawal within goal balance passes for both Option A and Option B
+  assert.equal(
+    validateTransactionLinks({
+      categoryId: 'savings_withdrawal',
+      loans: [],
+      savingsGoals: [goal],
+      selectedSavingsGoalId: 'g-1',
+      amount: 800,
+      savingsDestination: 'return_to_cash',
+      requireWithdrawalDestination: true,
+    }).valid,
+    true,
+  );
+  assert.equal(
+    validateTransactionLinks({
+      categoryId: 'savings_withdrawal',
+      loans: [],
+      savingsGoals: [goal],
+      selectedSavingsGoalId: 'g-1',
+      amount: 800,
+      savingsDestination: 'spend_from_savings',
+      requireWithdrawalDestination: true,
     }).valid,
     true,
   );
@@ -1055,5 +1185,74 @@ test('isGeneralCapabilityQuestion detects general capability questions without h
   assert.equal(isGeneralCapabilityQuestion('What should I do with my savings goal?'), false);
   assert.equal(isGeneralCapabilityQuestion(''), false);
 });
+
+test('expandReminderOccurrences handles one-time, weekly, monthly, monthly_days (with Feb clamping), end limits, skippedDates, and alerts', () => {
+  const twiceMonthly: CalendarReminder = {
+    id: 'rem-rent',
+    title: 'Payroll / Supplier Split',
+    amount: 2500,
+    categoryId: 'operating',
+    startDate: '2026-01-15',
+    leadDays: 3,
+    recurrence: 'monthly_days',
+    monthlyDays: [15, 30],
+    endCondition: 'after_count',
+    maxOccurrences: 4,
+    completedDates: ['2026-01-30'],
+    skippedDates: ['2026-02-15'],
+    createdAt: '2026-01-10',
+  };
+
+  assert.equal(formatRecurrenceLabel(twiceMonthly), 'Monthly on 15th & 30th');
+
+  // Range covers Jan 15 -> Mar 31, 2026 (2026 is non-leap, so Feb 30 clamps to 2026-02-28!)
+  const occurrences = expandReminderOccurrences(
+    [twiceMonthly],
+    '2026-01-01',
+    '2026-03-31',
+    '2026-02-26',
+  );
+  assert.deepEqual(
+    occurrences.map((o) => ({ date: o.occurrenceDate, status: o.status })),
+    [
+      { date: '2026-01-15', status: 'overdue' },
+      { date: '2026-01-30', status: 'paid' },
+      // 2026-02-15 was skipped! Still counts toward total generated before clamping check, 4th occurrence is 2026-02-28
+      { date: '2026-02-28', status: 'upcoming' },
+    ],
+  );
+
+  // Due alerts on 2026-02-26 (leadDays=3 catches 2026-02-28 = 2 days away, plus unpaid overdue 2026-01-15)
+  const alerts = getDueRemindersAlertList([twiceMonthly], '2026-02-26');
+  assert.ok(alerts.some((a) => a.occurrenceDate === '2026-02-28' && a.daysUntilDue === 2));
+
+  const weeklyRem: CalendarReminder = {
+    id: 'rem-weekly',
+    title: 'Ice Delivery Bill',
+    amount: 400,
+    startDate: '2026-11-01',
+    leadDays: 1,
+    recurrence: 'weekly',
+    endCondition: 'on_date',
+    endDate: '2026-11-16',
+    completedDates: [],
+    createdAt: '2026-11-01',
+  };
+  const weeklyOcc = expandReminderOccurrences(
+    [weeklyRem],
+    '2026-11-01',
+    '2026-11-30',
+    '2026-11-14',
+  );
+  assert.deepEqual(
+    weeklyOcc.map((o) => o.occurrenceDate),
+    ['2026-11-01', '2026-11-08', '2026-11-15'],
+  );
+
+  // On 2026-11-14, 2026-11-15 is due tomorrow (leadDays: 1 -> inAlertWindow = true)
+  const weeklyAlerts = getDueRemindersAlertList([weeklyRem], '2026-11-14');
+  assert.ok(weeklyAlerts.some((a) => a.occurrenceDate === '2026-11-15' && a.urgencyLabel === 'Due tomorrow'));
+});
+
 
 

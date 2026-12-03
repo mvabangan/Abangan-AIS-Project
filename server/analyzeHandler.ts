@@ -5,6 +5,8 @@ import {
   extractExplicitDateFromText,
   filterEntriesForPeriod,
   formatFriendlyAdvisorError,
+  formatRecurrenceLabel,
+  getDueRemindersAlertList,
   getPeriodDateRange,
   getSavingsSummary,
   getTodayIsoDate,
@@ -39,20 +41,22 @@ Answering General Capability Questions vs. Store Check-Ups:
      - Answering everyday store budgeting questions in simple words
   3. Keep the remaining sections brief and general (no unsolicited account numbers), and invite them to ask about their numbers or try a check-up anytime.
 
-Savings Cash-Flow Rule (Must Match App Ledger):
-- Treat a Savings Deposit as Money In (it ADDS to Money Left Over).
-- Treat a Savings Withdrawal as Money Out (it DEDUCTS from Money Left Over).
-- Never subtract a Savings Deposit from Money Left Over, and never report Money Left Over as 0.00 when funds were just deposited or logged in the Live Store & Cash-Flow Snapshot.
+Savings Cash-Flow Rule (Business-Funded Savings — Must Match App Ledger):
+- Savings are funded from business cash flow:
+  1. Savings Deposit = Money Out (it DEDUCTS from Money Left Over because money is set aside out of available store cash into a Savings Goal, and cannot exceed current Money Left Over).
+  2. Savings Withdrawal (Option A — Return to Money Left Over) = Money In (it ADDS back to Money Left Over when funds are moved out of a Savings Goal back into store cash).
+  3. Savings Purchase (Option B — Spend / Purchase Using Savings) = reduces the Savings Goal balance ONLY and does NOT add or deduct from Money Left Over, Total Sales, or Store Expenses (so never double-deduct it from Money Left Over).
+- Never treat a Savings Deposit as Money In, and always report the exact Current Money Left Over from the Live Store & Cash-Flow Snapshot.
 
-Use Live App Totals & Active Savings Goals (When Relevant or During Check-Ups):
-- When the user asks about their cash left over, savings, loans, store numbers, or asks for a store health check-up, always use the exact live totals from the "Live Store & Cash-Flow Snapshot" section (Current Money Left Over, Total Sales, Savings Deposits, Store Expenses, Recorded Loan Payments, and Savings Withdrawals) and the exact Active Savings Goals details (goal name, target amount, current saved amount, remaining amount needed, and target date if set).
-- When answering cash-flow or savings questions (or full check-ups), clearly compare how much cash is currently left over versus how much can be safely saved each week without hurting store needs (restocking supplies, paying shop bills, and covering loan payments).
+Use Live App Totals, Active Savings Goals & Upcoming Bills (When Relevant or During Check-Ups):
+- When the user asks about their cash left over, savings, loans, store numbers, or asks for a store health check-up, always use the exact live totals from the "Live Store & Cash-Flow Snapshot" section (Current Money Left Over, Total Sales, Savings Returned to Cash, Store Expenses, Recorded Loan Payments, Savings Deposits Set Aside, and Savings Purchases Paid Directly From Savings) and the exact Active Savings Goals details (goal name, target amount, current saved amount, remaining amount needed, and target date if set).
+- When answering cash-flow or savings questions (or full check-ups), clearly compare how much cash is currently left over versus how much can be safely saved each week without hurting store needs (restocking supplies, paying shop bills, covering upcoming scheduled bills/reminders, and loan payments).
 - Whenever the entrepreneur asks for a check-up or savings/cash-flow advice and has active savings goals, explicitly reference those goals by name, target amount, current saved amount, remaining amount needed, and target date (if set).
 - Even when cash flow or transaction entries are empty or zero (for example, 0.00 money left over or no sales/expenses logged yet), if the user asks about their savings or numbers, you MUST still acknowledge any active savings goal's target and remaining balance and clearly explain what sales and expense numbers are needed to calculate a realistic daily or weekly savings contribution schedule.
-- If a Savings Deposit was logged so Current Money Left Over is positive even when sales or expense logs are still missing, state that live Money Left Over clearly when answering cash-flow/savings questions and explain what regular sales and expense numbers are needed to decide how much can be safely saved each week without hurting store needs.
+- If only savings transfers were logged without regular sales/expense entries, clearly explain the live Money Left Over and saved goal balances while asking for regular sales and expense figures to plan a safe weekly savings schedule without hurting store needs.
 
 Rules & Constraints:
-1. Base all calculations and recommendations strictly on the user's provided budget logs, loan details, and savings goals; clearly state assumptions in plain language if numbers are incomplete.
+1. Base all calculations and recommendations strictly on the user's provided budget logs, loan details, savings goals, and scheduled reminders; clearly state assumptions in plain language if numbers are incomplete.
 2. Never guarantee investment returns or act as a licensed credit underwriter; frame advice around simple budgeting habits, keeping loan payments manageable compared to sales, building emergency savings, and safe borrowing.
 3. Reject requests unrelated to personal/micro-business budgeting, cash flow, savings goals, or micro-loan financial literacy by setting out_of_scope: true and explaining the boundary concisely in scope_explanation. When out_of_scope is true, set calculated_metrics numbers to 0, data_completeness to "insufficient", action_steps to an empty array, and provide a clear boundary message.
 4. Always output valid JSON matching the configured response schema with no extra markdown or commentary outside the JSON.`;
@@ -81,7 +85,7 @@ export const ADVISOR_RESPONSE_SCHEMA = {
     executive_summary: {
       type: Type.STRING,
       description:
-        'Short, warm 2-3 sentence summary in everyday words stating the exact live Money Left Over (counting Savings Deposits as Money In and Savings Withdrawals as Money Out), active savings goal progress, and how much can be safely saved each week without hurting store needs.',
+        'Short, warm 2-3 sentence summary in everyday words stating the exact live Money Left Over (with Savings Deposits deducted as Money Out, Returned Savings Withdrawals added as Money In, and Savings Purchases deducted only from the goal), active savings goal progress, and how much can be safely saved each week without hurting store needs.',
     },
     calculated_metrics: {
       type: Type.OBJECT,
@@ -235,6 +239,7 @@ export function sanitizeAnalyzePayload(
         : {},
     loans: Array.isArray(payload.loans) ? payload.loans : [],
     savingsGoals: Array.isArray(payload.savingsGoals) ? payload.savingsGoals : [],
+    reminders: Array.isArray(payload.reminders) ? payload.reminders : [],
     proposedLoan: {
       enabled: hasProposedLoanInput(payload.proposedLoan),
       principalAmount: Math.max(0, Number(payload.proposedLoan?.principalAmount) || 0),
@@ -277,7 +282,8 @@ export function buildAdvisorPromptContext(
     : null;
 
   // Match the Dashboard KPI cards and Money Left Over rule exactly:
-  // Savings Deposit = Money In (+), Savings Withdrawal = Money Out (-),
+  // Savings Deposit = Money Out (-), Savings Withdrawal Option A (return to cash) = Money In (+),
+  // Savings Purchase Option B (spend from savings) = goal balance only (0 impact on Money Left Over),
   // and recorded loan payments reflect actual ledger outflows.
   const summary = calculateLedgerSummary(
     periodEntries,
@@ -291,6 +297,10 @@ export function buildAdvisorPromptContext(
 
   const formattedGoals = formatSavingsGoalsForPrompt(safePayload.savingsGoals ?? []);
   const savingsSummary = getSavingsSummary(safePayload.savingsGoals ?? []);
+  const dueReminderAlerts = getDueRemindersAlertList(
+    safePayload.reminders ?? [],
+    todayIso,
+  );
 
   const dailyNotesEntries = Object.entries(safePayload.dailyNotes ?? {}).filter(
     ([, note]) => typeof note === 'string' && note.trim().length > 0,
@@ -305,11 +315,14 @@ export function buildAdvisorPromptContext(
       summary.existingLoanPayments === 0 &&
       summary.savingsDepositsFromLedger === 0 &&
       summary.savingsWithdrawalsFromLedger === 0 &&
+      summary.savingsSpendFromLedger === 0 &&
       summary.netSurplusAfterHouseholdAndLoans === 0);
 
   const hasSavingsActivityOnly =
     !hasNoCashFlowData &&
-    (summary.savingsDepositsFromLedger > 0 || summary.savingsWithdrawalsFromLedger > 0) &&
+    (summary.savingsDepositsFromLedger > 0 ||
+      summary.savingsWithdrawalsFromLedger > 0 ||
+      summary.savingsSpendFromLedger > 0) &&
     summary.totalIncome === 0 &&
     summary.inventoryCosts === 0 &&
     summary.operatingExpenses === 0 &&
@@ -321,6 +334,8 @@ export function buildAdvisorPromptContext(
   );
 
   const isCapabilityQuestion = isGeneralCapabilityQuestion(safePayload.userQuestion);
+
+  const savingsOnlyNote = `\nNote on Live Savings Transfers & Partial Logs: Savings transfers (-${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency} deposited into goals as Money Out, +${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency} returned to Money Left Over as Money In, and ${summary.savingsSpendFromLedger.toFixed(2)} ${safePayload.currency} spent directly from savings without changing Money Left Over) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency}. Regular store sales and expense logs are still missing, so state this live Money Left Over clearly and explain what daily or weekly sales and expense numbers are needed to choose a safe weekly savings amount without hurting store needs.`;
 
   const savingsGuidanceInstruction = isCapabilityQuestion
     ? ''
@@ -334,11 +349,11 @@ export function buildAdvisorPromptContext(
           hasNoCashFlowData
             ? `\nNote on Missing Cash Flow: Transaction cash-flow data is currently absent or zero (${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} remaining). Do NOT ignore the active savings goals—acknowledge each goal's target and remaining balance, and clearly explain what sales and expense entries are needed to calculate a safe savings contribution schedule.`
             : hasSavingsActivityOnly
-              ? `\nNote on Live Savings Deposit & Partial Logs: Savings deposits (+${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency}, Money In) and withdrawals (-${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency}, Money Out) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency} (do NOT report 0.00 remaining). Regular store sales and expense logs are still missing, so state this exact live Money Left Over clearly and explain what daily or weekly sales and expense numbers are needed to choose a safe weekly savings amount without hurting store needs.`
+              ? savingsOnlyNote
               : ''
         }`
       : hasSavingsActivityOnly
-        ? `\nNote on Live Savings Deposit & Partial Logs: Savings deposits (+${summary.savingsDepositsFromLedger.toFixed(2)} ${safePayload.currency}, Money In) and withdrawals (-${summary.savingsWithdrawalsFromLedger.toFixed(2)} ${safePayload.currency}, Money Out) are included, so Current Money Left Over is ${summary.netSurplusAfterHouseholdAndLoans.toFixed(2)} ${safePayload.currency} (do NOT report 0.00 remaining). Regular sales and expense logs are still missing, so state this exact live Money Left Over clearly and explain what sales and expense numbers are needed to set a safe weekly savings plan.`
+        ? savingsOnlyNote
         : '';
 
   const replyModeReminder = isCapabilityQuestion
@@ -354,7 +369,7 @@ Reminder for your reply:
 - Keep guidance brief and easy to scan, and only bring up numbers or goals when the user asks about them or requests a check-up.`
     : `Reminder for your reply:
 - Keep every answer short, warm, and in everyday words.
-- Clearly state how much cash is currently left over (using the exact Current Money Left Over above, never 0.00 when funds were deposited or logged) versus how much can be safely saved each week without hurting store needs.`;
+- Clearly state how much cash is currently left over (using the exact Current Money Left Over above, where Savings Deposits deduct as Money Out, Returned Savings Withdrawals add back as Money In, and Savings Purchases spend only from the goal) versus how much can be safely saved each week without hurting store needs.`;
 
   const promptText = `Analyze the following micro-entrepreneur submission. Remember: if the user question or notes are unrelated to personal/micro-business budgeting, cash flow, savings goals, or micro-loan financial literacy, set out_of_scope to true and explain the boundary concisely.
 
@@ -363,17 +378,30 @@ Today's Date: ${todayIso}
 Cadence: ${safePayload.cadence}${periodInfo ? ` (${periodInfo.label})` : ' (Overall current store totals anchored to today)'}
 Currency: ${safePayload.currency}
 
-Live Store & Cash-Flow Snapshot (Use These Exact Numbers — Savings Deposit = Money In [+], Savings Withdrawal = Money Out [-]):
+Live Store & Cash-Flow Snapshot (Use These Exact Numbers — Savings Deposit = Money Out [-], Savings Returned to Cash = Money In [+], Savings Purchase = Goal Balance ONLY):
 - Total Sales (Money In): ${formatSnapshotAmount(summary.totalIncome, safePayload.currency)}
-- Savings Deposits (Money In — ADDS to Money Left Over): ${formatSnapshotAmount(summary.savingsDepositsFromLedger, safePayload.currency)}
+- Savings Returned to Cash / Option A Withdrawals (Money In — ADDS to Money Left Over): ${formatSnapshotAmount(summary.savingsWithdrawalsFromLedger, safePayload.currency)}
 - Goods & Supplies (Money Out): ${formatSnapshotAmount(summary.inventoryCosts, safePayload.currency)}
 - Shop Bills / Operating Expenses (Money Out): ${formatSnapshotAmount(summary.operatingExpenses, safePayload.currency)}
 - Personal / Family Spending (Money Out): ${formatSnapshotAmount(summary.householdDraw, safePayload.currency)}
 - Total Store Expenses (Supplies + Shop Bills + Personal): ${formatSnapshotAmount(totalStoreExpenses, safePayload.currency)}
 - Recorded Loan Payments (Money Out): ${formatSnapshotAmount(summary.existingLoanPayments, safePayload.currency)}
-- Savings Withdrawals (Money Out — DEDUCTS from Money Left Over): ${formatSnapshotAmount(summary.savingsWithdrawalsFromLedger, safePayload.currency)}
+- Savings Deposits Set Aside to Goals (Money Out — DEDUCTS from Money Left Over): ${formatSnapshotAmount(summary.savingsDepositsFromLedger, safePayload.currency)}
+- Savings Purchases / Option B Spent Directly From Savings (Reduces Goal Balance ONLY — does NOT change Money Left Over): ${formatSnapshotAmount(summary.savingsSpendFromLedger, safePayload.currency)}
 - Current Money Left Over (Exact Live Balance): ${formatSnapshotAmount(summary.netSurplusAfterHouseholdAndLoans, safePayload.currency)}
 - Upcoming Scheduled Loan Obligations (store need to protect): ${formatSnapshotAmount(summary.scheduledLoanObligations, safePayload.currency)}
+
+Upcoming & Overdue Calendar Bills / Reminders (${dueReminderAlerts.length}):
+${
+  dueReminderAlerts.length > 0
+    ? dueReminderAlerts
+        .map(
+          (occ) =>
+            `- ${occ.reminder.title}${occ.reminder.amount ? ` (${formatSnapshotAmount(occ.reminder.amount, safePayload.currency)})` : ''} · ${occ.occurrenceDate} · ${occ.urgencyLabel} · ${formatRecurrenceLabel(occ.reminder)}`,
+        )
+        .join('\n')
+    : '(none due right now)'
+}
 
 Transaction Categories (${safePayload.categories?.length ?? 0}):
 ${JSON.stringify(safePayload.categories, null, 2)}

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Coins, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { EMPTY_STORE_DATA } from './data/sampleStore.ts';
-import { AddEntryView } from './components/AddEntryView.tsx';
+import { AddEntryView, type AddEntryPrefill } from './components/AddEntryView.tsx';
 import { AdvisorView } from './components/AdvisorView.tsx';
+import { type ReminderSaveInput } from './components/DayDetailsModal.tsx';
 import { LedgerView } from './components/LedgerView.tsx';
 import { LoansView } from './components/LoansView.tsx';
 import { SavingsView } from './components/SavingsView.tsx';
@@ -18,10 +19,12 @@ import type {
   AnalyzeRequestPayload,
   BudgetCadence,
   BudgetEntry,
+  CalendarReminder,
   CategoryDefinition,
   CurrencyCode,
   LoanObligation,
   ProposedLoan,
+  ReminderOccurrence,
   SavingsGoal,
   TransactionFlow,
   ZardPetState,
@@ -37,6 +40,7 @@ import {
   formatCalendarDate,
   formatCurrency,
   formatFriendlyAdvisorError,
+  getCategoryMeta,
   getLinkedNetForSavingsGoal,
   getPeriodDateRange,
   getTodayIsoDate,
@@ -100,6 +104,7 @@ interface PersistedWorkspace extends ZardPetState {
   dailyNotes: Record<string, string>;
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
+  reminders: CalendarReminder[];
   proposedLoan: ProposedLoan;
   rawNotes: string;
   userQuestion: string;
@@ -113,6 +118,7 @@ function getFreshFirstTimeWorkspace(): PersistedWorkspace {
     categories: [...DEFAULT_CATEGORIES],
     dailyNotes: {},
     savingsGoals: [],
+    reminders: [],
     hasCompletedSetup: false,
     advisorResult: null,
   };
@@ -214,6 +220,7 @@ function loadInitialWorkspace(): PersistedWorkspace {
         parsedEntries,
         normalizedCategories,
       ),
+      reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
       proposedLoan: parsed.proposedLoan ?? fallback.proposedLoan,
       rawNotes:
         typeof parsed.rawNotes === 'string' ? parsed.rawNotes : fallback.rawNotes,
@@ -244,6 +251,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [petModalOpen, setPetModalOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [entryPrefill, setEntryPrefill] = useState<AddEntryPrefill | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteItem | null>(null);
   const [undoBanner, setUndoBanner] = useState<UndoBannerState | null>(null);
@@ -546,6 +554,132 @@ export default function App() {
     });
   };
 
+  const handleSaveReminder = (input: ReminderSaveInput) => {
+    setWorkspace((prev) => {
+      if (input.id) {
+        return {
+          ...prev,
+          reminders: prev.reminders.map((rem) =>
+            rem.id === input.id
+              ? {
+                  ...rem,
+                  title: input.title,
+                  amount: input.amount,
+                  categoryId: input.categoryId,
+                  note: input.note,
+                  startDate: input.startDate,
+                  leadDays: input.leadDays,
+                  recurrence: input.recurrence,
+                  monthlyDays: input.monthlyDays,
+                  endCondition: input.endCondition,
+                  endDate: input.endDate,
+                  maxOccurrences: input.maxOccurrences,
+                }
+              : rem,
+          ),
+        };
+      }
+
+      const newReminder: CalendarReminder = {
+        id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: input.title,
+        amount: input.amount,
+        categoryId: input.categoryId,
+        note: input.note,
+        startDate: input.startDate,
+        leadDays: input.leadDays,
+        recurrence: input.recurrence,
+        monthlyDays: input.monthlyDays,
+        endCondition: input.endCondition,
+        endDate: input.endDate,
+        maxOccurrences: input.maxOccurrences,
+        completedDates: [],
+        skippedDates: [],
+        createdAt: getTodayIsoDate(),
+      };
+      return {
+        ...prev,
+        reminders: [...prev.reminders, newReminder],
+      };
+    });
+  };
+
+  const handleToggleReminderPaid = (reminderId: string, occurrenceDate: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      reminders: prev.reminders.map((rem) => {
+        if (rem.id !== reminderId) return rem;
+        const exists = rem.completedDates.includes(occurrenceDate);
+        return {
+          ...rem,
+          completedDates: exists
+            ? rem.completedDates.filter((d) => d !== occurrenceDate)
+            : [...rem.completedDates, occurrenceDate],
+        };
+      }),
+    }));
+  };
+
+  const handleDeleteReminder = (
+    reminderId: string,
+    scope: 'single' | 'series',
+    occurrenceDate?: string,
+  ) => {
+    setWorkspace((prev) => {
+      if (scope === 'single' && occurrenceDate) {
+        return {
+          ...prev,
+          reminders: prev.reminders.map((rem) => {
+            if (rem.id !== reminderId) return rem;
+            const prevSkipped = rem.skippedDates ?? [];
+            if (prevSkipped.includes(occurrenceDate)) return rem;
+            return {
+              ...rem,
+              skippedDates: [...prevSkipped, occurrenceDate],
+            };
+          }),
+        };
+      }
+      return {
+        ...prev,
+        reminders: prev.reminders.filter((rem) => rem.id !== reminderId),
+      };
+    });
+  };
+
+  const handleLogReminderAsExpense = (occ: ReminderOccurrence) => {
+    const targetCategoryId = occ.reminder.categoryId || 'operating';
+    const meta = getCategoryMeta(targetCategoryId, workspace.categories);
+    setEntryPrefill({
+      id: `prefill-${Date.now()}`,
+      flow: meta.flow,
+      category: meta.id,
+      amount: occ.reminder.amount,
+      description: occ.reminder.title,
+      dateLabel: occ.occurrenceDate,
+      reminderId: occ.reminder.id,
+      reminderOccurrenceDate: occ.occurrenceDate,
+    });
+    setActiveTab('add_entry');
+  };
+
+  const handleConsumePrefill = (reminderId?: string, occurrenceDate?: string) => {
+    setEntryPrefill(null);
+    if (reminderId && occurrenceDate) {
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((rem) => {
+          if (rem.id !== reminderId) return rem;
+          if (rem.completedDates.includes(occurrenceDate)) return rem;
+          return {
+            ...rem,
+            completedDates: [...rem.completedDates, occurrenceDate],
+          };
+        }),
+      }));
+    }
+  };
+
   const handleAddCategory = (
     label: string,
     flow: TransactionFlow,
@@ -702,6 +836,7 @@ export default function App() {
     setSettingsOpen(false);
     setPetModalOpen(false);
     setChatOpen(false);
+    setEntryPrefill(null);
     setAnalysisError(null);
     setActiveTab('dashboard');
     setSelectedDate(getTodayIsoDate());
@@ -819,6 +954,7 @@ export default function App() {
       dailyNotes: workspace.dailyNotes,
       loans: workspace.loans,
       savingsGoals: workspace.savingsGoals,
+      reminders: workspace.reminders,
       proposedLoan: {
         ...workspace.proposedLoan,
         enabled: hasProposedLoanInput(workspace.proposedLoan),
@@ -996,6 +1132,11 @@ export default function App() {
               onSaveDailyNote={handleSaveDailyNote}
               loans={workspace.loans}
               savingsGoals={workspace.savingsGoals}
+              reminders={workspace.reminders}
+              onSaveReminder={handleSaveReminder}
+              onToggleReminderPaid={handleToggleReminderPaid}
+              onDeleteReminder={handleDeleteReminder}
+              onLogReminderAsExpense={handleLogReminderAsExpense}
               onUpdateEntry={handleUpdateEntry}
               onDeleteEntry={handleRequestDeleteEntry}
               onClearEntries={handleClearEntries}
@@ -1014,6 +1155,8 @@ export default function App() {
               categories={workspace.categories}
               loans={workspace.loans}
               savingsGoals={workspace.savingsGoals}
+              prefill={entryPrefill}
+              onConsumePrefill={handleConsumePrefill}
               onAddEntry={handleAddEntry}
               onUpdateEntry={handleUpdateEntry}
               onDeleteEntry={handleRequestDeleteEntry}
@@ -1066,6 +1209,7 @@ export default function App() {
               error={analysisError}
               result={workspace.advisorResult}
               currency={workspace.currency}
+              entries={workspace.entries}
               categories={workspace.categories}
               loans={workspace.loans}
               savingsGoals={workspace.savingsGoals}
@@ -1225,6 +1369,7 @@ export default function App() {
             setActiveTab('advisor');
           }}
           currency={workspace.currency}
+          entries={workspace.entries}
           categories={workspace.categories}
           loans={workspace.loans}
           savingsGoals={workspace.savingsGoals}

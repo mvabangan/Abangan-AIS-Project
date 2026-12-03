@@ -2,6 +2,7 @@ import type {
   AnalyzeRequestPayload,
   BudgetCadence,
   BudgetEntry,
+  CalendarReminder,
   CategoryDefinition,
   CurrencyCode,
   LedgerSummary,
@@ -11,7 +12,10 @@ import type {
   LoanObligation,
   LoanScheduleSummary,
   ProposedLoan,
+  ReminderOccurrence,
+  ReminderOccurrenceStatus,
   SavingsGoal,
+  SavingsWithdrawalDestination,
   TransactionFlow,
 } from '../types/advisor.ts';
 
@@ -93,28 +97,38 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   {
     id: 'savings_deposit',
     label: 'Savings Deposit',
-    flow: 'income',
+    flow: 'expense',
     isBuiltIn: true,
     costBucket: 'savings_deposit',
   },
   {
     id: 'savings_withdrawal',
     label: 'Savings Withdrawal',
-    flow: 'expense',
+    flow: 'income',
     isBuiltIn: true,
     costBucket: 'savings_withdrawal',
   },
 ];
 
+export const SAVINGS_SPEND_CATEGORY_META: CategoryDefinition = {
+  id: 'savings_spend',
+  label: 'Savings Purchase',
+  flow: 'expense',
+  isBuiltIn: true,
+  costBucket: 'savings_spend',
+};
+
 export function mergeSystemCategories(
   categories: CategoryDefinition[],
 ): CategoryDefinition[] {
-  const result = categories.map((cat) => {
-    const sys = DEFAULT_CATEGORIES.find((d) => d.id === cat.id);
-    return sys
-      ? { ...cat, flow: sys.flow, isBuiltIn: true, costBucket: sys.costBucket }
-      : cat;
-  });
+  const result = categories
+    .filter((cat) => cat.id !== 'savings_spend')
+    .map((cat) => {
+      const sys = DEFAULT_CATEGORIES.find((d) => d.id === cat.id);
+      return sys
+        ? { ...cat, flow: sys.flow, isBuiltIn: true, costBucket: sys.costBucket }
+        : cat;
+    });
   for (const sys of DEFAULT_CATEGORIES) {
     if (!result.some((c) => c.id === sys.id)) {
       result.push({ ...sys });
@@ -123,13 +137,21 @@ export function mergeSystemCategories(
   return result;
 }
 
+export type SavingsTransferKind = 'deposit' | 'withdrawal' | 'spend';
+
 export function isSavingsCategory(
   categoryId: string,
   categories: CategoryDefinition[] = DEFAULT_CATEGORIES,
-): 'deposit' | 'withdrawal' | null {
+): SavingsTransferKind | null {
+  if (categoryId === 'savings_spend') {
+    return 'spend';
+  }
   const meta = getCategoryMeta(categoryId, categories);
   if (meta.id === 'savings_deposit' || meta.costBucket === 'savings_deposit') {
     return 'deposit';
+  }
+  if (meta.id === 'savings_spend' || meta.costBucket === 'savings_spend') {
+    return 'spend';
   }
   if (meta.id === 'savings_withdrawal' || meta.costBucket === 'savings_withdrawal') {
     return 'withdrawal';
@@ -137,10 +159,24 @@ export function isSavingsCategory(
   return null;
 }
 
+export function getSavingsEntryKind(
+  entry: Pick<BudgetEntry, 'category' | 'savingsDestination'>,
+  categories: CategoryDefinition[] = DEFAULT_CATEGORIES,
+): SavingsTransferKind | null {
+  const kind = isSavingsCategory(entry.category, categories);
+  if (kind === 'withdrawal' && entry.savingsDestination === 'spend_from_savings') {
+    return 'spend';
+  }
+  return kind;
+}
+
 export function getCategoryMeta(
   categoryId: string,
   categories: CategoryDefinition[] = DEFAULT_CATEGORIES,
 ): CategoryDefinition {
+  if (categoryId === 'savings_spend') {
+    return SAVINGS_SPEND_CATEGORY_META;
+  }
   const found =
     categories.find((c) => c.id === categoryId) ??
     DEFAULT_CATEGORIES.find((c) => c.id === categoryId);
@@ -412,6 +448,10 @@ export function getDayBreakdown(
 
   for (const entry of dayEntries) {
     const amount = Math.max(0, Number(entry.amount) || 0);
+    const savingsKind = getSavingsEntryKind(entry, categories);
+    if (savingsKind === 'spend') {
+      continue;
+    }
     const meta = getCategoryMeta(entry.category, categories);
     if (meta.flow === 'income') {
       incomeTotal += amount;
@@ -755,10 +795,10 @@ export function getLinkedNetForSavingsGoal(
   for (const entry of entries) {
     if (entry.savingsGoalId !== goalId) continue;
     const amount = Math.max(0, Number(entry.amount) || 0);
-    const kind = isSavingsCategory(entry.category, categories);
+    const kind = getSavingsEntryKind(entry, categories);
     if (kind === 'deposit') {
       net += amount;
-    } else if (kind === 'withdrawal') {
+    } else if (kind === 'withdrawal' || kind === 'spend') {
       net -= amount;
     }
   }
@@ -830,13 +870,17 @@ export function getFriendlyPeriodStatusText(
   }
 
   const hasIncome =
-    summary.totalIncome > 0 || summary.savingsDepositsFromLedger > 0;
+    summary.totalIncome > 0 || summary.savingsWithdrawalsFromLedger > 0;
   const hasAnyExpense =
     summary.inventoryCosts > 0 ||
     summary.operatingExpenses > 0 ||
     summary.householdDraw > 0 ||
     summary.loanPaymentsFromLedger > 0 ||
-    summary.savingsWithdrawalsFromLedger > 0;
+    summary.savingsDepositsFromLedger > 0;
+
+  if (!hasIncome && !hasAnyExpense && summary.savingsSpendFromLedger > 0) {
+    return `Paid from savings ${scope}`;
+  }
 
   if (!hasIncome && hasAnyExpense) {
     return `No sales logged ${scope}`;
@@ -851,7 +895,7 @@ export function getFriendlyPeriodStatusText(
     summary.inventoryCosts === 0 &&
     summary.operatingExpenses === 0 &&
     summary.householdDraw === 0 &&
-    summary.savingsWithdrawalsFromLedger === 0
+    summary.savingsDepositsFromLedger === 0
   ) {
     return `No shop expenses logged ${scope}`;
   }
@@ -898,11 +942,13 @@ export function buildSummarySparklines(
     if (!salesByDate.has(iso)) continue;
     const amount = Math.max(0, Number(entry.amount) || 0);
     const meta = getCategoryMeta(entry.category, categories);
-    const savingsKind = isSavingsCategory(entry.category, categories);
-    if (savingsKind === 'deposit') {
-      savingsNetByDate.set(iso, round2((savingsNetByDate.get(iso) ?? 0) + amount));
-    } else if (savingsKind === 'withdrawal') {
+    const savingsKind = getSavingsEntryKind(entry, categories);
+    if (savingsKind === 'spend') {
+      continue;
+    } else if (savingsKind === 'deposit') {
       savingsNetByDate.set(iso, round2((savingsNetByDate.get(iso) ?? 0) - amount));
+    } else if (savingsKind === 'withdrawal') {
+      savingsNetByDate.set(iso, round2((savingsNetByDate.get(iso) ?? 0) + amount));
     } else if (meta.flow === 'income') {
       salesByDate.set(iso, round2((salesByDate.get(iso) ?? 0) + amount));
     } else {
@@ -960,12 +1006,15 @@ export function calculateLedgerSummary(
   let loanPaymentsFromLedger = 0;
   let savingsDepositsFromLedger = 0;
   let savingsWithdrawalsFromLedger = 0;
+  let savingsSpendFromLedger = 0;
 
   for (const entry of entries) {
     const amount = Math.max(0, Number(entry.amount) || 0);
     const meta = getCategoryMeta(entry.category, categories);
-    const savingsKind = isSavingsCategory(entry.category, categories);
-    if (savingsKind === 'withdrawal') {
+    const savingsKind = getSavingsEntryKind(entry, categories);
+    if (savingsKind === 'spend') {
+      savingsSpendFromLedger += amount;
+    } else if (savingsKind === 'withdrawal') {
       savingsWithdrawalsFromLedger += amount;
     } else if (savingsKind === 'deposit') {
       savingsDepositsFromLedger += amount;
@@ -1008,8 +1057,8 @@ export function calculateLedgerSummary(
     inventoryCosts -
     operatingExpenses -
     householdDraw -
-    existingLoanPayments +
-    savingsDepositsFromLedger -
+    existingLoanPayments -
+    savingsDepositsFromLedger +
     savingsWithdrawalsFromLedger;
 
   const debtToIncomePercent =
@@ -1112,6 +1161,7 @@ export function calculateLedgerSummary(
     loanPaymentsFromLedger: round2(loanPaymentsFromLedger),
     savingsDepositsFromLedger: round2(savingsDepositsFromLedger),
     savingsWithdrawalsFromLedger: round2(savingsWithdrawalsFromLedger),
+    savingsSpendFromLedger: round2(savingsSpendFromLedger),
     scheduledLoanObligations: round2(scheduledLoanObligations),
     existingLoanPayments: round2(existingLoanPayments),
     netBusinessOperatingCashFlow: round2(netBusinessOperatingCashFlow),
@@ -1276,6 +1326,7 @@ export function buildMoneyBreakdownSlices(
     for (const entry of entries) {
       const amount = Math.max(0, Number(entry.amount) || 0);
       if (amount <= 0) continue;
+      if (getSavingsEntryKind(entry, categories) === 'spend') continue;
       const meta = getCategoryMeta(entry.category, categories);
       if (meta.flow !== 'expense') continue;
       expenseTotalsByCat.set(
@@ -1327,12 +1378,12 @@ export function buildMoneyBreakdownSlices(
         costBucket: 'loan_payment',
       });
     }
-    if (summary.savingsWithdrawalsFromLedger > 0) {
+    if (summary.savingsDepositsFromLedger > 0) {
       rawItems.push({
-        id: 'savings_withdrawal',
-        label: 'Savings Withdrawal',
-        amount: summary.savingsWithdrawalsFromLedger,
-        costBucket: 'savings_withdrawal',
+        id: 'savings_deposit',
+        label: 'Savings Deposit',
+        amount: summary.savingsDepositsFromLedger,
+        costBucket: 'savings_deposit',
       });
     }
   }
@@ -1370,7 +1421,7 @@ export function buildMoneyBreakdownSlices(
   }
 
   const sliceAmountSum = finalItems.reduce((sum, item) => sum + item.amount, 0);
-  const totalInflow = summary.totalIncome + summary.savingsDepositsFromLedger;
+  const totalInflow = summary.totalIncome + summary.savingsWithdrawalsFromLedger;
   const compositionBase = Math.max(totalInflow, sliceAmountSum, 1);
 
   let customIdx = 0;
@@ -1495,6 +1546,7 @@ export interface ParsedChatTransaction {
   description: string;
   keywordText: string;
   matchedCategories: CategoryDefinition[];
+  suggestedSavingsDestination?: SavingsWithdrawalDestination;
 }
 
 const QUESTION_PREFIX_RE =
@@ -1581,53 +1633,85 @@ export function parseChatTransaction(
 
   if (!remainingText) return null;
 
-  const words = remainingText
+  const rawLowerWords = remainingText
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+    .filter((w) => w.length >= 2);
+
+  const words = rawLowerWords.filter((w) => !STOP_WORDS.has(w));
 
   if (words.length === 0) return null;
 
-  // 1. Direct match against category labels scored by specificity
-  const scoredDirect = categories
-    .map((cat) => {
-      const labelTokens = cat.label
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
-      const score = words.reduce((acc, word) => {
-        const hit = labelTokens.some(
-          (token) =>
-            token === word ||
-            (word.length >= 3 && token.includes(word)) ||
-            (token.length >= 3 && word.includes(token)),
-        );
-        return hit ? acc + 1 : acc;
-      }, 0);
-      return { cat, score };
-    })
-    .filter((item) => item.score > 0);
+  const mentionsSavingsWord = rawLowerWords.some(
+    (w) => w === 'saving' || w === 'savings' || w === 'goal',
+  );
+  const mentionsSpendWord = rawLowerWords.some(
+    (w) =>
+      w === 'spend' ||
+      w === 'spent' ||
+      w === 'purchase' ||
+      w === 'buy' ||
+      w === 'bought' ||
+      w === 'use' ||
+      w === 'using',
+  );
+  const isExplicitSavingsSpend = mentionsSavingsWord && mentionsSpendWord;
 
-  const maxDirectScore = scoredDirect.reduce((m, item) => Math.max(m, item.score), 0);
-  const directMatches =
-    maxDirectScore > 0
-      ? scoredDirect.filter((item) => item.score === maxDirectScore).map((item) => item.cat)
-      : [];
+  let matchedCategories: CategoryDefinition[] = [];
+  let suggestedSavingsDestination: SavingsWithdrawalDestination | undefined;
 
-  // 2. Alias keyword match if no direct label match
-  let matchedCategories = directMatches;
+  if (isExplicitSavingsSpend) {
+    const withdrawalCat = categories.find(
+      (cat) => cat.id === 'savings_withdrawal' || cat.costBucket === 'savings_withdrawal',
+    );
+    if (withdrawalCat) {
+      matchedCategories = [withdrawalCat];
+      suggestedSavingsDestination = 'spend_from_savings';
+    }
+  }
+
   if (matchedCategories.length === 0) {
-    const aliasMatchedIds = new Set<string>();
-    for (const [bucketId, aliases] of Object.entries(CATEGORY_ALIAS_KEYWORDS)) {
-      if (words.some((w) => aliases.includes(w))) {
-        for (const cat of categories) {
-          if (cat.id === bucketId || cat.costBucket === bucketId) {
-            aliasMatchedIds.add(cat.id);
+    // 1. Direct match against category labels scored by specificity
+    const scoredDirect = categories
+      .map((cat) => {
+        const labelTokens = cat.label
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+        const score = words.reduce((acc, word) => {
+          const hit = labelTokens.some(
+            (token) =>
+              token === word ||
+              (word.length >= 3 && token.includes(word)) ||
+              (token.length >= 3 && word.includes(token)),
+          );
+          return hit ? acc + 1 : acc;
+        }, 0);
+        return { cat, score };
+      })
+      .filter((item) => item.score > 0);
+
+    const maxDirectScore = scoredDirect.reduce((m, item) => Math.max(m, item.score), 0);
+    const directMatches =
+      maxDirectScore > 0
+        ? scoredDirect.filter((item) => item.score === maxDirectScore).map((item) => item.cat)
+        : [];
+
+    // 2. Alias keyword match if no direct label match
+    matchedCategories = directMatches;
+    if (matchedCategories.length === 0) {
+      const aliasMatchedIds = new Set<string>();
+      for (const [bucketId, aliases] of Object.entries(CATEGORY_ALIAS_KEYWORDS)) {
+        if (words.some((w) => aliases.includes(w))) {
+          for (const cat of categories) {
+            if (cat.id === bucketId || cat.costBucket === bucketId) {
+              aliasMatchedIds.add(cat.id);
+            }
           }
         }
       }
+      matchedCategories = categories.filter((cat) => aliasMatchedIds.has(cat.id));
     }
-    matchedCategories = categories.filter((cat) => aliasMatchedIds.has(cat.id));
   }
 
   // Build clean human description
@@ -1644,12 +1728,72 @@ export function parseChatTransaction(
     description: displayDesc,
     keywordText: words.join(' '),
     matchedCategories,
+    ...(suggestedSavingsDestination ? { suggestedSavingsDestination } : {}),
   };
+}
+
+export function getAvailableMoneyLeftOverForDeposit(
+  entries: BudgetEntry[],
+  loans: LoanObligation[],
+  categories: CategoryDefinition[] = DEFAULT_CATEGORIES,
+  targetDateIso?: string,
+  editingEntryId?: string,
+): number {
+  const candidateEntries = editingEntryId
+    ? entries.filter((item) => item.id !== editingEntryId)
+    : entries;
+
+  const scopedEntries =
+    targetDateIso && isIsoDateString(targetDateIso)
+      ? filterEntriesForPeriod(candidateEntries, 'all_time', targetDateIso)
+      : candidateEntries;
+
+  const summary = calculateLedgerSummary(
+    scopedEntries,
+    loans,
+    { enabled: false, principalAmount: 0, paymentPerPeriod: 0, purpose: '' },
+    'all_time',
+    '',
+    categories,
+    { useRecordedLoansOnly: true },
+  );
+
+  return round2(summary.netSurplusAfterHouseholdAndLoans);
+}
+
+export function getAvailableSavingsBalanceForGoal(
+  goal: SavingsGoal,
+  entries: BudgetEntry[] = [],
+  categories: CategoryDefinition[] = DEFAULT_CATEGORIES,
+  editingEntryId?: string,
+): number {
+  const current = Math.max(0, Number(goal.currentAmount) || 0);
+  if (!editingEntryId) {
+    return round2(current);
+  }
+  const editingEntry = entries.find((item) => item.id === editingEntryId);
+  if (!editingEntry || editingEntry.savingsGoalId !== goal.id) {
+    return round2(current);
+  }
+  const oldAmount = Math.max(0, Number(editingEntry.amount) || 0);
+  const oldKind = getSavingsEntryKind(editingEntry, categories);
+  if (oldKind === 'withdrawal' || oldKind === 'spend') {
+    return round2(current + oldAmount);
+  }
+  if (oldKind === 'deposit') {
+    return Math.max(0, round2(current - oldAmount));
+  }
+  return round2(current);
 }
 
 export interface TransactionLinkValidation {
   valid: boolean;
-  missingTarget?: 'loan' | 'savings_goal';
+  missingTarget?:
+    | 'loan'
+    | 'savings_goal'
+    | 'savings_goal_balance'
+    | 'savings_deposit_funds'
+    | 'savings_destination';
   error?: string;
 }
 
@@ -1660,8 +1804,16 @@ export function validateTransactionLinks(params: {
   savingsGoals: SavingsGoal[];
   selectedLoanId?: string;
   selectedSavingsGoalId?: string;
+  amount?: number;
+  entries?: BudgetEntry[];
+  entryDate?: string;
+  editingEntryId?: string;
+  savingsDestination?: SavingsWithdrawalDestination | '';
+  requireWithdrawalDestination?: boolean;
+  currency?: CurrencyCode;
 }): TransactionLinkValidation {
   const categories = params.categories ?? DEFAULT_CATEGORIES;
+  const currency = params.currency ?? 'PHP';
   const meta = getCategoryMeta(params.categoryId, categories);
   const isLoanPayment =
     meta.id === 'loan_payment' || meta.costBucket === 'loan_payment';
@@ -1700,15 +1852,77 @@ export function validateTransactionLinks(params: {
           'No active savings goals yet. Please create a savings goal in Savings first.',
       };
     }
-    if (
-      !params.selectedSavingsGoalId ||
-      !params.savingsGoals.some((goal) => goal.id === params.selectedSavingsGoalId)
-    ) {
+    const matchedGoal = params.selectedSavingsGoalId
+      ? params.savingsGoals.find((goal) => goal.id === params.selectedSavingsGoalId)
+      : undefined;
+    if (!matchedGoal) {
       return {
         valid: false,
         missingTarget: 'savings_goal',
         error: 'Please choose which savings goal this transfer is for.',
       };
+    }
+
+    if (
+      params.requireWithdrawalDestination &&
+      savingsKind === 'withdrawal' &&
+      params.savingsDestination !== 'return_to_cash' &&
+      params.savingsDestination !== 'spend_from_savings'
+    ) {
+      return {
+        valid: false,
+        missingTarget: 'savings_destination',
+        error:
+          'Please choose where the withdrawn savings money goes: return to Money Left Over or spend directly from savings.',
+      };
+    }
+
+    const numericAmount =
+      typeof params.amount === 'number' && Number.isFinite(params.amount)
+        ? round2(params.amount)
+        : null;
+
+    if (numericAmount !== null && numericAmount > 0) {
+      if (savingsKind === 'deposit' && Array.isArray(params.entries)) {
+        const availableCash = getAvailableMoneyLeftOverForDeposit(
+          params.entries,
+          params.loans,
+          categories,
+          params.entryDate,
+          params.editingEntryId,
+        );
+        if (availableCash <= 0 || numericAmount > availableCash) {
+          const displayAvailable = Math.max(0, availableCash);
+          return {
+            valid: false,
+            missingTarget: 'savings_deposit_funds',
+            error: `Not enough Money Left Over to deposit ${formatCurrency(numericAmount, currency)}. You currently have ${formatCurrency(displayAvailable, currency)} available in Money Left Over.`,
+          };
+        }
+      }
+
+      if (savingsKind === 'withdrawal' || savingsKind === 'spend') {
+        const availableSaved = getAvailableSavingsBalanceForGoal(
+          matchedGoal,
+          params.entries ?? [],
+          categories,
+          params.editingEntryId,
+        );
+        if (availableSaved <= 0) {
+          return {
+            valid: false,
+            missingTarget: 'savings_goal_balance',
+            error: `"${matchedGoal.name}" currently has ${formatCurrency(0, currency)} saved. Deposit funds first before withdrawing.`,
+          };
+        }
+        if (numericAmount > availableSaved) {
+          return {
+            valid: false,
+            missingTarget: 'savings_goal_balance',
+            error: `"${matchedGoal.name}" only has ${formatCurrency(availableSaved, currency)} saved right now. Please enter ${formatCurrency(availableSaved, currency)} or less.`,
+          };
+        }
+      }
     }
   }
 
@@ -1833,6 +2047,256 @@ export function hasPendingChatTransaction(
 ): boolean {
   return items.some((item) => isPendingChatTransaction(item.tx));
 }
+
+export interface EntryDisplayInfo {
+  categoryLabel: string;
+  linkedLabel?: string;
+  isSavingsPurchase: boolean;
+  flow: TransactionFlow;
+  amountPrefix: '+' | '-' | '';
+  amountSuffix: string;
+}
+
+export function getEntryDisplayInfo(
+  entry: BudgetEntry,
+  categories: CategoryDefinition[],
+  loans: LoanObligation[],
+  savingsGoals: SavingsGoal[],
+): EntryDisplayInfo {
+  const savingsKind = getSavingsEntryKind(entry, categories);
+  const meta = getCategoryMeta(entry.category, categories);
+  const linkedLoan = entry.loanId
+    ? loans.find((l) => l.id === entry.loanId)
+    : undefined;
+  const linkedGoal = entry.savingsGoalId
+    ? savingsGoals.find((g) => g.id === entry.savingsGoalId)
+    : undefined;
+  const linkedLabel = linkedLoan?.lenderName ?? entry.loanName ?? linkedGoal?.name;
+
+  if (savingsKind === 'spend') {
+    return {
+      categoryLabel: 'Savings Purchase',
+      linkedLabel,
+      isSavingsPurchase: true,
+      flow: 'expense',
+      amountPrefix: '',
+      amountSuffix: ' (from savings)',
+    };
+  }
+
+  return {
+    categoryLabel: meta.label,
+    linkedLabel,
+    isSavingsPurchase: false,
+    flow: meta.flow,
+    amountPrefix: meta.flow === 'income' ? '+' : '-',
+    amountSuffix: '',
+  };
+}
+
+export function normalizeMonthlyDays(days?: number[]): number[] {
+  if (!Array.isArray(days) || days.length === 0) return [];
+  const valid = new Set<number>();
+  for (const raw of days) {
+    const num = Math.floor(Number(raw));
+    if (Number.isFinite(num) && num >= 1 && num <= 31) {
+      valid.add(num);
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b);
+}
+
+function formatOrdinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+export function formatRecurrenceLabel(reminder: CalendarReminder): string {
+  if (reminder.recurrence === 'weekly') return 'Weekly';
+  if (reminder.recurrence === 'monthly') return 'Monthly';
+  if (reminder.recurrence === 'monthly_days') {
+    const days = normalizeMonthlyDays(reminder.monthlyDays);
+    if (days.length === 0) return 'Monthly';
+    return `Monthly on ${days.map(formatOrdinalDay).join(' & ')}`;
+  }
+  return 'One-time';
+}
+
+function buildClampedMonthIso(year: number, month0: number, desiredDay: number): string {
+  const daysInMonth = new Date(year, month0 + 1, 0).getDate();
+  const clampedDay = Math.min(Math.max(1, desiredDay), daysInMonth);
+  return getTodayIsoDate(new Date(year, month0, clampedDay));
+}
+
+function getReminderUrgencyLabel(
+  status: ReminderOccurrenceStatus,
+  daysUntilDue: number,
+): string {
+  if (status === 'paid') return 'Paid / Done';
+  if (daysUntilDue < 0) {
+    const overdueDays = Math.abs(daysUntilDue);
+    return overdueDays === 1 ? 'Overdue by 1 day' : `Overdue by ${overdueDays} days`;
+  }
+  if (daysUntilDue === 0) return 'Due today';
+  if (daysUntilDue === 1) return 'Due tomorrow';
+  return `Due in ${daysUntilDue} days`;
+}
+
+export function expandReminderOccurrences(
+  reminders: CalendarReminder[],
+  rangeStartIso: string,
+  rangeEndIso: string,
+  referenceDateIso = getTodayIsoDate(),
+): ReminderOccurrence[] {
+  if (!isIsoDateString(rangeStartIso) || !isIsoDateString(rangeEndIso)) {
+    return [];
+  }
+  const occurrences: ReminderOccurrence[] = [];
+  const MAX_OCCURRENCES_PER_REMINDER = 600;
+
+  for (const reminder of reminders) {
+    if (!reminder || !isIsoDateString(reminder.startDate)) continue;
+    const startIso = reminder.startDate.trim();
+    const endDateIso =
+      reminder.endCondition === 'on_date' &&
+      reminder.endDate &&
+      isIsoDateString(reminder.endDate)
+        ? reminder.endDate.trim()
+        : null;
+    const maxCount =
+      reminder.endCondition === 'after_count'
+        ? Math.max(1, Math.floor(Number(reminder.maxOccurrences) || 1))
+        : MAX_OCCURRENCES_PER_REMINDER;
+
+    const completedSet = new Set(reminder.completedDates ?? []);
+    const skippedSet = new Set(reminder.skippedDates ?? []);
+    const candidateDates: string[] = [];
+
+    if (reminder.recurrence === 'none') {
+      if (!endDateIso || startIso <= endDateIso) {
+        candidateDates.push(startIso);
+      }
+    } else if (reminder.recurrence === 'weekly') {
+      for (let i = 0; i < MAX_OCCURRENCES_PER_REMINDER; i++) {
+        const candidate = offsetIsoDateFrom(startIso, i * 7);
+        if (endDateIso && candidate > endDateIso) break;
+        if (candidate > rangeEndIso && reminder.endCondition === 'never') break;
+        candidateDates.push(candidate);
+        if (candidateDates.length >= maxCount) break;
+        if (candidate > rangeEndIso) break;
+      }
+    } else if (reminder.recurrence === 'monthly') {
+      for (let i = 0; i < MAX_OCCURRENCES_PER_REMINDER; i++) {
+        const candidate = addMonthsToIsoDate(startIso, i);
+        if (endDateIso && candidate > endDateIso) break;
+        if (candidate > rangeEndIso && reminder.endCondition === 'never') break;
+        candidateDates.push(candidate);
+        if (candidateDates.length >= maxCount) break;
+        if (candidate > rangeEndIso) break;
+      }
+    } else if (reminder.recurrence === 'monthly_days') {
+      const [startYear, startMonth1] = startIso.split('-').map(Number);
+      const startDay = Number(startIso.split('-')[2]);
+      const days = normalizeMonthlyDays(reminder.monthlyDays);
+      const activeDays = days.length > 0 ? days : [startDay];
+
+      let monthOffset = 0;
+      while (monthOffset < 240 && candidateDates.length < maxCount) {
+        const totalMonths = startMonth1 - 1 + monthOffset;
+        const year = startYear + Math.floor(totalMonths / 12);
+        const month0 = ((totalMonths % 12) + 12) % 12;
+
+        const seenInMonth = new Set<string>();
+        let passedEndLimit = false;
+        for (const day of activeDays) {
+          const candidate = buildClampedMonthIso(year, month0, day);
+          if (candidate < startIso) continue;
+          if (seenInMonth.has(candidate)) continue;
+          seenInMonth.add(candidate);
+          if (endDateIso && candidate > endDateIso) {
+            passedEndLimit = true;
+            break;
+          }
+          if (candidate > rangeEndIso && reminder.endCondition === 'never') {
+            passedEndLimit = true;
+            break;
+          }
+          candidateDates.push(candidate);
+          if (candidateDates.length >= maxCount) break;
+        }
+        if (passedEndLimit) break;
+        if (
+          buildClampedMonthIso(year, month0, 1) > rangeEndIso &&
+          reminder.endCondition === 'never'
+        ) {
+          break;
+        }
+        monthOffset += 1;
+      }
+    }
+
+    for (const dateIso of candidateDates) {
+      if (skippedSet.has(dateIso)) continue;
+      if (dateIso < rangeStartIso || dateIso > rangeEndIso) continue;
+
+      const isPaid = completedSet.has(dateIso);
+      const daysUntilDue = getDaysUntilDue(dateIso, referenceDateIso) ?? 0;
+      const status: ReminderOccurrenceStatus = isPaid
+        ? 'paid'
+        : daysUntilDue < 0
+          ? 'overdue'
+          : 'upcoming';
+      const leadDays = Math.max(0, Number(reminder.leadDays) || 0);
+      const inAlertWindow = !isPaid && daysUntilDue <= leadDays;
+
+      occurrences.push({
+        reminder,
+        occurrenceDate: dateIso,
+        status,
+        daysUntilDue,
+        urgencyLabel: getReminderUrgencyLabel(status, daysUntilDue),
+        inAlertWindow,
+      });
+    }
+  }
+
+  return occurrences.sort((a, b) => {
+    const cmp = a.occurrenceDate.localeCompare(b.occurrenceDate);
+    if (cmp !== 0) return cmp;
+    return a.reminder.title.localeCompare(b.reminder.title);
+  });
+}
+
+export function getDueRemindersAlertList(
+  reminders: CalendarReminder[],
+  referenceDateIso = getTodayIsoDate(),
+): ReminderOccurrence[] {
+  const safeRef = isIsoDateString(referenceDateIso)
+    ? referenceDateIso.trim()
+    : getTodayIsoDate();
+  const rangeStart = offsetIsoDateFrom(safeRef, -30);
+  const rangeEnd = offsetIsoDateFrom(safeRef, 7);
+
+  return expandReminderOccurrences(reminders, rangeStart, rangeEnd, safeRef)
+    .filter((occ) => occ.inAlertWindow)
+    .sort((a, b) => {
+      if (a.daysUntilDue !== b.daysUntilDue) {
+        return a.daysUntilDue - b.daysUntilDue;
+      }
+      return a.reminder.title.localeCompare(b.reminder.title);
+    });
+}
+
 
 
 

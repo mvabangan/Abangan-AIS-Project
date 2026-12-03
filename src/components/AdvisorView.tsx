@@ -14,6 +14,7 @@ import type {
   CurrencyCode,
   LoanObligation,
   SavingsGoal,
+  SavingsWithdrawalDestination,
 } from '../types/advisor.ts';
 import {
   formatCurrency,
@@ -48,6 +49,7 @@ interface AdvisorViewProps {
   result: AdvisorResponse | null;
   currency: CurrencyCode;
   categories: CategoryDefinition[];
+  entries: BudgetEntry[];
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
   onAddEntry: (entry: Omit<BudgetEntry, 'id'>) => void;
@@ -86,6 +88,7 @@ export function AdvisorView({
   result,
   currency,
   categories,
+  entries,
   loans,
   savingsGoals,
   onAddEntry,
@@ -152,6 +155,7 @@ export function AdvisorView({
             chosenCategory: singleCat,
             selectedLoanId: defaultLoanId,
             selectedSavingsGoalId: defaultGoalId,
+            savingsDestination: parsedTx.suggestedSavingsDestination ?? '',
             status: singleCat ? 'confirming' : 'needs_category',
           },
         },
@@ -216,6 +220,7 @@ export function AdvisorView({
                 chosenCategory: cat,
                 selectedLoanId: defaultLoanId,
                 selectedSavingsGoalId: defaultGoalId,
+                savingsDestination: item.tx.parsed.suggestedSavingsDestination ?? '',
                 status: 'confirming',
               },
             }
@@ -244,6 +249,19 @@ export function AdvisorView({
     );
   };
 
+  const handleChangeSavingsDestination = (
+    itemId: string,
+    destination: SavingsWithdrawalDestination,
+  ) => {
+    setChatItems((prev) =>
+      prev.map((item) =>
+        item.id === itemId && item.tx
+          ? { ...item, tx: { ...item.tx, savingsDestination: destination } }
+          : item,
+      ),
+    );
+  };
+
   const handleConfirmTx = (itemId: string) => {
     const target = chatItems.find((i) => i.id === itemId);
     if (!target?.tx) return;
@@ -253,6 +271,7 @@ export function AdvisorView({
       savingsGoals,
       currency,
       categories,
+      entries,
     );
     if (!built) return;
     onAddEntry(built.entry);
@@ -458,6 +477,7 @@ export function AdvisorView({
                   <ChatTransactionCard
                     tx={item.tx}
                     categories={categories}
+                    entries={entries}
                     loans={loans}
                     savingsGoals={savingsGoals}
                     currency={currency}
@@ -465,6 +485,9 @@ export function AdvisorView({
                     onChangeLoanId={(loanId) => handleChangeLoanId(item.id, loanId)}
                     onChangeSavingsGoalId={(goalId) =>
                       handleChangeSavingsGoalId(item.id, goalId)
+                    }
+                    onChangeSavingsDestination={(dest) =>
+                      handleChangeSavingsDestination(item.id, dest)
                     }
                     onConfirm={() => handleConfirmTx(item.id)}
                     onCancel={() => handleCancelTx(item.id)}

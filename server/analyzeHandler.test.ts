@@ -22,9 +22,10 @@ test('sanitizeAnalyzePayload defaults cadence to all_time and preserves valid ca
   assert.equal(sanitizeAnalyzePayload({ cadence: 'invalid' }).cadence, 'all_time');
 });
 
-test('SYSTEM_INSTRUCTION enforces savings cash-flow rule, short warm wording, and weekly safe savings guidance', () => {
-  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Deposit as Money In'));
-  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Withdrawal as Money Out'));
+test('SYSTEM_INSTRUCTION enforces business-funded savings cash-flow rule, Option A/B rules, and weekly safe savings guidance', () => {
+  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Deposit = Money Out'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Return to Money Left Over'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Purchase (Option B'));
   assert.ok(SYSTEM_INSTRUCTION.includes('safely saved each week without hurting store needs'));
   assert.ok(SYSTEM_INSTRUCTION.includes('Even when cash flow or transaction entries are empty or zero'));
 });
@@ -80,7 +81,7 @@ test('buildAdvisorPromptText enforces savings goal awareness even when cash flow
   assert.ok(prompt.includes('sales and expense entries are needed to calculate a safe savings contribution schedule'));
 });
 
-test('buildAdvisorPromptContext treats Savings Deposit as Money In and avoids reporting 0.00 when deposit is logged', () => {
+test('buildAdvisorPromptContext treats Savings Deposit as Money Out and includes live balance & goal progress', () => {
   const payload = sanitizeAnalyzePayload({
     businessName: "MaVe's Store",
     cadence: 'all_time',
@@ -110,15 +111,14 @@ test('buildAdvisorPromptContext treats Savings Deposit as Money In and avoids re
 
   const { promptText, summary } = buildAdvisorPromptContext(payload, '2026-11-29');
   assert.equal(summary.savingsDepositsFromLedger, 1000);
-  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 1000);
-  assert.ok(promptText.includes('Savings Deposits (Money In — ADDS to Money Left Over): 1000.00 PHP'));
-  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 1000.00 PHP'));
-  assert.ok(promptText.includes('do NOT report 0.00 remaining'));
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, -1000);
+  assert.ok(promptText.includes('Savings Deposits Set Aside to Goals (Money Out — DEDUCTS from Money Left Over): 1000.00 PHP'));
+  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): -1000.00 PHP'));
   assert.ok(!promptText.includes('is currently absent or zero'));
   assert.ok(promptText.includes('1000 PHP of 5000 PHP target (4000 PHP remaining)'));
 });
 
-test('buildAdvisorPromptContext matches dashboard Money Left Over with sales, expenses, loan payments, deposit, and withdrawal', () => {
+test('buildAdvisorPromptContext matches dashboard Money Left Over across sales, expenses, deposit, Option A return, Option B purchase, and due reminders', () => {
   const payload = sanitizeAnalyzePayload({
     businessName: "MaVe's Store",
     cadence: 'all_time',
@@ -129,7 +129,8 @@ test('buildAdvisorPromptContext matches dashboard Money Left Over with sales, ex
       { id: '2', dateLabel: '2026-11-29', category: 'inventory', description: 'Restock', amount: 1200 },
       { id: '3', dateLabel: '2026-11-29', category: 'operating', description: 'Electricity', amount: 300 },
       { id: '4', dateLabel: '2026-11-29', category: 'savings_deposit', description: 'Deposit', amount: 500, savingsGoalId: 'g1' },
-      { id: '5', dateLabel: '2026-11-29', category: 'savings_withdrawal', description: 'Withdrawal', amount: 200, savingsGoalId: 'g1' },
+      { id: '5', dateLabel: '2026-11-29', category: 'savings_withdrawal', description: 'Return to cash', amount: 200, savingsGoalId: 'g1', savingsDestination: 'return_to_cash' },
+      { id: '6', dateLabel: '2026-11-29', category: 'savings_spend', description: 'Freezer downpayment', amount: 150, savingsGoalId: 'g1', savingsDestination: 'spend_from_savings' },
     ],
     loans: [
       {
@@ -142,16 +143,32 @@ test('buildAdvisorPromptContext matches dashboard Money Left Over with sales, ex
       },
     ],
     savingsGoals: [
-      { id: 'g1', name: 'Freezer', targetAmount: 10000, currentAmount: 300 },
+      { id: 'g1', name: 'Freezer', targetAmount: 10000, currentAmount: 150 },
+    ],
+    reminders: [
+      {
+        id: 'rem-1',
+        title: 'Pay Electricity Bill',
+        amount: 850,
+        startDate: '2026-11-30',
+        leadDays: 3,
+        recurrence: 'monthly',
+        endCondition: 'never',
+        completedDates: [],
+        createdAt: '2026-11-20',
+      },
     ],
   });
 
   const { promptText, summary } = buildAdvisorPromptContext(payload, '2026-11-29');
-  // 4000 sales - 1200 supplies - 300 bills - 0 recorded loan + 500 deposit - 200 withdrawal = 2800
+  // 4000 sales - 1200 supplies - 300 bills - 0 recorded loan - 500 deposit + 200 return_to_cash = 2200 (150 savings_spend does not touch Money Left Over)
   assert.equal(summary.existingLoanPayments, 0);
   assert.equal(summary.scheduledLoanObligations, 500);
-  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 2800);
-  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 2800.00 PHP'));
+  assert.equal(summary.savingsSpendFromLedger, 150);
+  assert.equal(summary.netSurplusAfterHouseholdAndLoans, 2200);
+  assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 2200.00 PHP'));
+  assert.ok(promptText.includes('Savings Purchases / Option B Spent Directly From Savings (Reduces Goal Balance ONLY — does NOT change Money Left Over): 150.00 PHP'));
+  assert.ok(promptText.includes('Pay Electricity Bill (850.00 PHP) · 2026-11-30 · Due tomorrow · Monthly'));
   assert.ok(promptText.includes('Upcoming Scheduled Loan Obligations (store need to protect): 500.00 PHP'));
 });
 
@@ -162,7 +179,8 @@ test('reconcileAdvisorResponseMetrics enforces deterministic Money Left Over and
     selectedDate: '2026-11-29',
     currency: 'PHP',
     entries: [
-      { id: '1', dateLabel: '2026-11-29', category: 'savings_deposit', description: 'Saved cash', amount: 1500 },
+      { id: '1', dateLabel: '2026-11-29', category: 'income', description: 'Sales', amount: 3000 },
+      { id: '2', dateLabel: '2026-11-29', category: 'savings_deposit', description: 'Saved cash', amount: 1500 },
     ],
   });
   const { summary } = buildAdvisorPromptContext(payload, '2026-11-29');

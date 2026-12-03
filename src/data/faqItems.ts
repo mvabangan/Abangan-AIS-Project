@@ -22,10 +22,10 @@ export const ZARD_FAQ_ITEMS: FaqItem[] = [
   },
   {
     id: 'faq-daily-weekly',
-    topic: 'Dashboard & Notes',
-    question: 'What is the difference between Daily and Weekly on the Dashboard?',
+    topic: 'Dashboard, Calendar & Bills',
+    question: 'How do All-Time, Daily, Weekly, Notes, and Calendar Reminders work?',
     answer:
-      'Daily calculates your summary cards and the "Where Your Money Goes" chart (top 5 categories plus Others) strictly for the selected calendar date. Weekly calculates the 7-day window ending on that selected date. You can also save and edit one Daily Note per calendar date using + Add Note.',
+      'All-Time (the default view) adds up every transaction from the start up to your selected calendar date. Daily filters strictly to that single date, and Weekly shows the 7-day window for that period. Click any calendar date to save a Daily Note or schedule one-time or recurring bill reminders (weekly, monthly, or specific days like the 15th & 30th)—bills due soon or overdue alert you right on the Dashboard with quick Mark Paid and Log as Expense buttons.',
   },
   {
     id: 'faq-loans',
@@ -37,9 +37,9 @@ export const ZARD_FAQ_ITEMS: FaqItem[] = [
   {
     id: 'faq-savings',
     topic: 'Savings',
-    question: 'How do Savings Goals work and why might a goal block deletion?',
+    question: 'How do Savings Deposits, Withdrawals, and Purchases from Savings work?',
     answer:
-      'Open Savings to create up to 10 goals such as an Emergency Fund or New Equipment. Use Savings Deposit (Money In) or Savings Withdrawal (Money Out) once at least one goal exists to update balances automatically. To protect your tracked money, a goal with a saved balance above zero cannot be deleted until you withdraw its remaining funds first.',
+      'Open Savings to create up to 10 goals. Savings Deposit (Money Out) sets cash aside from your available Money Left Over into a goal (you cannot deposit more than your current Money Left Over). You can withdraw from a goal anytime—whether 100% reached or in progress—up to its saved balance by choosing either Return to Money Left Over (Money In, adds cash back to your store) or Spend / Purchase Using Savings (deducts from the goal only without changing Money Left Over). Goals with a balance above zero must be withdrawn to zero before deleting.',
   },
   {
     id: 'faq-pet',

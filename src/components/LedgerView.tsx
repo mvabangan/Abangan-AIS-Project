@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   ArrowDownUp,
   ArrowRight,
+  BellRing,
   Check,
   Eye,
   Pencil,
   PiggyBank,
   Plus,
+  Receipt,
+  Repeat,
   RotateCcw,
   Search,
   Trash2,
@@ -16,26 +19,33 @@ import {
 import type {
   BudgetCadence,
   BudgetEntry,
+  CalendarReminder,
   CategoryDefinition,
   CurrencyCode,
   LedgerSummary,
   LoanObligation,
+  ReminderOccurrence,
   SavingsGoal,
 } from '../types/advisor.ts';
 import {
   DEFAULT_PAGE_SIZE,
   buildSummarySparklines,
+  expandReminderOccurrences,
   filterEntriesForPeriod,
   formatCalendarDate,
   formatCurrency,
+  formatRecurrenceLabel,
   getCategoryMeta,
   getDayBreakdown,
   getDueLoansAlertList,
+  getDueRemindersAlertList,
+  getEntryDisplayInfo,
   getFriendlyPeriodStatusText,
   getSavingsSummary,
+  getTodayIsoDate,
   paginateItems,
 } from '../utils/finance.ts';
-import { DayDetailsModal } from './DayDetailsModal.tsx';
+import { DayDetailsModal, type ReminderSaveInput } from './DayDetailsModal.tsx';
 import { EditEntryModal } from './EditEntryModal.tsx';
 import { MoneyBreakdownCharts } from './MoneyBreakdownCharts.tsx';
 import { MonthlyCalendarWidget } from './MonthlyCalendarWidget.tsx';
@@ -57,6 +67,15 @@ interface LedgerViewProps {
   onSaveDailyNote: (dateIso: string, note: string) => void;
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
+  reminders?: CalendarReminder[];
+  onSaveReminder?: (input: ReminderSaveInput) => void;
+  onToggleReminderPaid?: (reminderId: string, occurrenceDate: string) => void;
+  onDeleteReminder?: (
+    reminderId: string,
+    scope: 'single' | 'series',
+    occurrenceDate?: string,
+  ) => void;
+  onLogReminderAsExpense?: (occurrence: ReminderOccurrence) => void;
   onUpdateEntry: (entry: BudgetEntry) => void;
   onDeleteEntry: (id: string) => void;
   onClearEntries: () => void;
@@ -81,6 +100,11 @@ export function LedgerView({
   onSaveDailyNote,
   loans,
   savingsGoals,
+  reminders = [],
+  onSaveReminder,
+  onToggleReminderPaid,
+  onDeleteReminder,
+  onLogReminderAsExpense,
   onUpdateEntry,
   onDeleteEntry,
   onClearEntries,
@@ -95,6 +119,7 @@ export function LedgerView({
   const [dateSort, setDateSort] = useState<'desc' | 'asc'>('desc');
   const [currentPage, setCurrentPage] = useState(1);
   const [dismissedAlertSig, setDismissedAlertSig] = useState<string | null>(null);
+  const [dismissedReminderSig, setDismissedReminderSig] = useState<string | null>(null);
   const [editingEntry, setEditingEntry] = useState<BudgetEntry | null>(null);
 
   const savedNote = (dailyNotes[selectedDate] ?? '').trim();
@@ -102,6 +127,8 @@ export function LedgerView({
   const [noteDraft, setNoteDraft] = useState(savedNote);
   const [noteSavedFeedback, setNoteSavedFeedback] = useState(false);
   const [dayModalOpen, setDayModalOpen] = useState(false);
+  const [dayModalDateIso, setDayModalDateIso] = useState(selectedDate);
+  const [dayModalOpenReminderForm, setDayModalOpenReminderForm] = useState(false);
   const noteFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -131,6 +158,29 @@ export function LedgerView({
   const showDueBanner =
     dueAlerts.length > 0 && dismissedAlertSig !== alertSignature;
   const hasUrgentOrOverdue = dueAlerts.some((item) => item.daysUntilDue <= 0);
+
+  const todayIso = getTodayIsoDate();
+  const dueReminderAlerts = useMemo(
+    () => getDueRemindersAlertList(reminders, todayIso),
+    [reminders, todayIso],
+  );
+  const reminderAlertSignature = dueReminderAlerts
+    .map((occ) => `${occ.reminder.id}:${occ.occurrenceDate}:${occ.status}`)
+    .join('|');
+  const showReminderBanner =
+    dueReminderAlerts.length > 0 && dismissedReminderSig !== reminderAlertSignature;
+  const hasUrgentReminder = dueReminderAlerts.some((occ) => occ.daysUntilDue <= 0);
+
+  const openDayModalFor = (targetDate: string, openForm = false) => {
+    setDayModalDateIso(targetDate);
+    setDayModalOpenReminderForm(openForm);
+    setDayModalOpen(true);
+  };
+
+  const selectedDayReminders = useMemo(
+    () => expandReminderOccurrences(reminders, selectedDate, selectedDate, todayIso),
+    [reminders, selectedDate, todayIso],
+  );
 
   const sparklines = useMemo(
     () => buildSummarySparklines(entries, selectedDate, categories, 7),
@@ -327,6 +377,126 @@ export function LedgerView({
         </section>
       )}
 
+      {/* Upcoming Calendar Reminders & Bills Notification Bar */}
+      {showReminderBanner && (
+        <section
+          role="region"
+          aria-label="Upcoming reminders and bills"
+          data-testid="reminders-alert-banner"
+          className={`rounded-xl border px-4 py-3.5 ${
+            hasUrgentReminder
+              ? 'border-red-300 bg-red-50 text-red-950 dark:border-red-900/80 dark:bg-red-950/45 dark:text-red-100'
+              : 'border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-800/80 dark:bg-sky-950/40 dark:text-sky-100'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <BellRing
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  hasUrgentReminder
+                    ? 'text-red-700 dark:text-red-400'
+                    : 'text-sky-700 dark:text-sky-400'
+                }`}
+              />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-xs font-semibold">
+                  {hasUrgentReminder
+                    ? 'Bills & Reminders Due Today or Overdue'
+                    : dueReminderAlerts.length === 1
+                      ? 'Upcoming Bill / Reminder Alert'
+                      : `${dueReminderAlerts.length} Upcoming Bills & Reminders`}
+                </p>
+
+                <ul className="space-y-2">
+                  {dueReminderAlerts.map((occ) => (
+                    <li
+                      key={`${occ.reminder.id}-${occ.occurrenceDate}`}
+                      className="flex flex-col gap-2 rounded-lg border border-black/10 bg-white/80 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-white/10 dark:bg-[#111a18]/90"
+                    >
+                      <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {occ.reminder.title}
+                        </span>
+                        {occ.reminder.amount !== undefined && occ.reminder.amount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                              {formatCurrency(occ.reminder.amount, currency)}
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {formatCalendarDate(occ.occurrenceDate)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`font-semibold ${
+                            occ.daysUntilDue <= 0
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-sky-700 dark:text-sky-400'
+                          }`}
+                        >
+                          {occ.urgencyLabel}
+                        </span>
+                        {occ.reminder.recurrence !== 'none' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span aria-hidden="true">·</span>
+                            <Repeat className="h-3 w-3" />
+                            <span>{formatRecurrenceLabel(occ.reminder)}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {onToggleReminderPaid && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleReminderPaid(occ.reminder.id, occ.occurrenceDate)
+                            }
+                            className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>Mark Paid</span>
+                          </button>
+                        )}
+                        {onLogReminderAsExpense && (
+                          <button
+                            type="button"
+                            onClick={() => onLogReminderAsExpense(occ)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Receipt className="h-3 w-3 text-teal-700 dark:text-emerald-400" />
+                            <span>Log as Expense</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openDayModalFor(occ.occurrenceDate, false)}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-300 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+                        >
+                          Open Day
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDismissedReminderSig(reminderAlertSignature)}
+              aria-label="Dismiss upcoming reminders"
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white transition-colors shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Clean Store Overview Header */}
       <section className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-[#1f302b] dark:bg-[#111a18] dark:shadow-none">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -436,8 +606,8 @@ export function LedgerView({
               {formatCurrency(summary.totalIncome, currency)}
             </p>
             <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {summary.savingsDepositsFromLedger > 0
-                ? `+${formatCurrency(summary.savingsDepositsFromLedger, currency)} savings in`
+              {summary.savingsWithdrawalsFromLedger > 0
+                ? `+${formatCurrency(summary.savingsWithdrawalsFromLedger, currency)} savings returned`
                 : 'Money coming in'}
             </p>
           </article>
@@ -524,8 +694,8 @@ export function LedgerView({
               {formatCurrency(summary.netSurplusAfterHouseholdAndLoans, currency)}
             </p>
             <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {summary.savingsWithdrawalsFromLedger > 0
-                ? `-${formatCurrency(summary.savingsWithdrawalsFromLedger, currency)} savings out`
+              {summary.savingsDepositsFromLedger > 0
+                ? `-${formatCurrency(summary.savingsDepositsFromLedger, currency)} saved to goals`
                 : 'After expenses, loans & savings'}
             </p>
           </article>
@@ -675,6 +845,7 @@ export function LedgerView({
           <MonthlyCalendarWidget
             entries={entries}
             dailyNotes={dailyNotes}
+            reminders={reminders}
             selectedDate={selectedDate}
             isFilteringByDate={Boolean(dateFilter)}
             onSelectDate={handleSelectCalendarDate}
@@ -694,18 +865,33 @@ export function LedgerView({
                   {formatCurrency(selectedDayBreakdown.expenseTotal, currency)} ·{' '}
                   {selectedDayBreakdown.entries.length}{' '}
                   {selectedDayBreakdown.entries.length === 1 ? 'entry' : 'entries'}
+                  {selectedDayReminders.length > 0
+                    ? ` · ${selectedDayReminders.length} ${
+                        selectedDayReminders.length === 1 ? 'reminder' : 'reminders'
+                      }`
+                    : ''}
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDayModalOpen(true)}
-                aria-label="View Day Details"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Eye className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
-                <span>View Day Details</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openDayModalFor(selectedDate, true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <BellRing className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  <span>Add Reminder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDayModalFor(selectedDate, false)}
+                  aria-label="View Day Details"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Eye className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
+                  <span>View Day Details</span>
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#1c2b27]">
@@ -908,15 +1094,15 @@ export function LedgerView({
             <div className="divide-y divide-slate-100 dark:divide-[#1a2824] md:hidden">
               {paginatedEntries.items.map((entry) => {
                 const meta = getCategoryMeta(entry.category, categories);
-                const linkedLoan = entry.loanId
-                  ? loans.find((l) => l.id === entry.loanId)
-                  : undefined;
-                const linkedGoal = entry.savingsGoalId
-                  ? savingsGoals.find((g) => g.id === entry.savingsGoalId)
-                  : undefined;
-                const linkedLabel = linkedLoan?.lenderName ?? entry.loanName ?? linkedGoal?.name;
-                const categoryColor =
-                  meta.flow === 'income'
+                const display = getEntryDisplayInfo(
+                  entry,
+                  categories,
+                  loans,
+                  savingsGoals,
+                );
+                const categoryColor = display.isSavingsPurchase
+                  ? 'text-teal-700 dark:text-emerald-300'
+                  : display.flow === 'income'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : meta.costBucket === 'household'
                       ? 'text-amber-700 dark:text-amber-400'
@@ -934,8 +1120,8 @@ export function LedgerView({
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                         <span className={`font-medium ${categoryColor}`}>
-                          {meta.label}
-                          {linkedLabel ? ` · ${linkedLabel}` : ''}
+                          {display.categoryLabel}
+                          {display.linkedLabel ? ` · ${display.linkedLabel}` : ''}
                         </span>
                         <span className="text-slate-400 dark:text-slate-500 font-mono tabular-nums">
                           {formatCalendarDate(entry.dateLabel)}
@@ -948,13 +1134,16 @@ export function LedgerView({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className={`font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${
-                          meta.flow === 'income'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-900 dark:text-slate-100'
+                          display.isSavingsPurchase
+                            ? 'text-teal-700 dark:text-emerald-300'
+                            : display.flow === 'income'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {meta.flow === 'income' ? '+' : '-'}
+                        {display.amountPrefix}
                         {formatCurrency(entry.amount, currency)}
+                        {display.amountSuffix}
                       </span>
                       <button
                         type="button"
@@ -995,15 +1184,15 @@ export function LedgerView({
                 <tbody className="divide-y divide-slate-100 dark:divide-[#1a2824]">
                   {paginatedEntries.items.map((entry) => {
                     const meta = getCategoryMeta(entry.category, categories);
-                    const linkedLoan = entry.loanId
-                      ? loans.find((l) => l.id === entry.loanId)
-                      : undefined;
-                    const linkedGoal = entry.savingsGoalId
-                      ? savingsGoals.find((g) => g.id === entry.savingsGoalId)
-                      : undefined;
-                    const linkedLabel = linkedLoan?.lenderName ?? entry.loanName ?? linkedGoal?.name;
-                    const categoryColor =
-                      meta.flow === 'income'
+                    const display = getEntryDisplayInfo(
+                      entry,
+                      categories,
+                      loans,
+                      savingsGoals,
+                    );
+                    const categoryColor = display.isSavingsPurchase
+                      ? 'text-teal-700 dark:text-emerald-300'
+                      : display.flow === 'income'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : meta.costBucket === 'household'
                           ? 'text-amber-700 dark:text-amber-400'
@@ -1024,11 +1213,11 @@ export function LedgerView({
                         <td
                           className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap ${categoryColor}`}
                         >
-                          {meta.label}
-                          {linkedLabel ? (
+                          {display.categoryLabel}
+                          {display.linkedLabel ? (
                             <span className="font-normal text-slate-500 dark:text-slate-400">
                               {' '}
-                              · {linkedLabel}
+                              · {display.linkedLabel}
                             </span>
                           ) : null}
                         </td>
@@ -1037,13 +1226,16 @@ export function LedgerView({
                         </td>
                         <td
                           className={`px-4 py-2.5 text-right font-mono text-sm font-medium tabular-nums whitespace-nowrap ${
-                            meta.flow === 'income'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-slate-900 dark:text-slate-100'
+                            display.isSavingsPurchase
+                              ? 'text-teal-700 dark:text-emerald-300'
+                              : display.flow === 'income'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-900 dark:text-slate-100'
                           }`}
                         >
-                          {meta.flow === 'income' ? '+' : '-'}
+                          {display.amountPrefix}
                           {formatCurrency(entry.amount, currency)}
+                          {display.amountSuffix}
                         </td>
                         <td className="px-4 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
@@ -1088,19 +1280,29 @@ export function LedgerView({
 
       <DayDetailsModal
         isOpen={dayModalOpen}
-        dateIso={selectedDate}
+        dateIso={dayModalDateIso}
         currency={currency}
         entries={entries}
         categories={categories}
         loans={loans}
         savingsGoals={savingsGoals}
         dailyNotes={dailyNotes}
-        onClose={() => setDayModalOpen(false)}
+        reminders={reminders}
+        initialShowReminderForm={dayModalOpenReminderForm}
+        onSaveReminder={onSaveReminder}
+        onToggleReminderPaid={onToggleReminderPaid}
+        onDeleteReminder={onDeleteReminder}
+        onLogReminderAsExpense={onLogReminderAsExpense}
+        onClose={() => {
+          setDayModalOpen(false);
+          setDayModalOpenReminderForm(false);
+        }}
       />
 
       <EditEntryModal
         entry={editingEntry}
         currency={currency}
+        entries={entries}
         categories={categories}
         loans={loans}
         savingsGoals={savingsGoals}

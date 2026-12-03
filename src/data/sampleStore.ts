@@ -1,6 +1,7 @@
 import type {
   BudgetCadence,
   BudgetEntry,
+  CalendarReminder,
   CategoryDefinition,
   CurrencyCode,
   LoanObligation,
@@ -18,6 +19,7 @@ export interface StoreWorkspaceData {
   dailyNotes: Record<string, string>;
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
+  reminders: CalendarReminder[];
   proposedLoan: ProposedLoan;
   rawNotes: string;
   userQuestion: string;
@@ -32,6 +34,7 @@ export const EMPTY_STORE_DATA: StoreWorkspaceData = {
   entries: [],
   loans: [],
   savingsGoals: [],
+  reminders: [],
   proposedLoan: {
     enabled: false,
     principalAmount: 0,

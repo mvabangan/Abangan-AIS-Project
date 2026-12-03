@@ -7,6 +7,7 @@ import type {
   CurrencyCode,
   LoanObligation,
   SavingsGoal,
+  SavingsWithdrawalDestination,
 } from '../types/advisor.ts';
 import {
   formatCurrency,
@@ -40,6 +41,7 @@ interface ZardChatWidgetProps {
   onOpenFullAdvice: () => void;
   currency: CurrencyCode;
   categories: CategoryDefinition[];
+  entries: BudgetEntry[];
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
   onAddEntry: (entry: Omit<BudgetEntry, 'id'>) => void;
@@ -79,6 +81,7 @@ export function ZardChatWidget({
   onOpenFullAdvice,
   currency,
   categories,
+  entries,
   loans,
   savingsGoals,
   onAddEntry,
@@ -144,6 +147,7 @@ export function ZardChatWidget({
             chosenCategory: singleCat,
             selectedLoanId: defaultLoanId,
             selectedSavingsGoalId: defaultGoalId,
+            savingsDestination: parsedTx.suggestedSavingsDestination ?? '',
             status: singleCat ? 'confirming' : 'needs_category',
           },
         },
@@ -198,6 +202,7 @@ export function ZardChatWidget({
                 chosenCategory: cat,
                 selectedLoanId: defaultLoanId,
                 selectedSavingsGoalId: defaultGoalId,
+                savingsDestination: t.tx.parsed.suggestedSavingsDestination ?? '',
                 status: 'confirming',
               },
             }
@@ -226,6 +231,19 @@ export function ZardChatWidget({
     );
   };
 
+  const handleChangeSavingsDestination = (
+    turnId: string,
+    destination: SavingsWithdrawalDestination,
+  ) => {
+    setTurns((prev) =>
+      prev.map((t) =>
+        t.id === turnId && t.tx
+          ? { ...t, tx: { ...t.tx, savingsDestination: destination } }
+          : t,
+      ),
+    );
+  };
+
   const handleConfirmTx = (turnId: string) => {
     const target = turns.find((t) => t.id === turnId);
     if (!target?.tx) return;
@@ -235,6 +253,7 @@ export function ZardChatWidget({
       savingsGoals,
       currency,
       categories,
+      entries,
     );
     if (!built) return;
     onAddEntry(built.entry);
@@ -400,6 +419,7 @@ export function ZardChatWidget({
                     <ChatTransactionCard
                       tx={turn.tx}
                       categories={categories}
+                      entries={entries}
                       loans={loans}
                       savingsGoals={savingsGoals}
                       currency={currency}
@@ -408,6 +428,9 @@ export function ZardChatWidget({
                       onChangeLoanId={(loanId) => handleChangeLoanId(turn.id, loanId)}
                       onChangeSavingsGoalId={(goalId) =>
                         handleChangeSavingsGoalId(turn.id, goalId)
+                      }
+                      onChangeSavingsDestination={(dest) =>
+                        handleChangeSavingsDestination(turn.id, dest)
                       }
                       onConfirm={() => handleConfirmTx(turn.id)}
                       onCancel={() => handleCancelTx(turn.id)}

@@ -6,19 +6,25 @@ import type {
   CurrencyCode,
   LoanObligation,
   SavingsGoal,
+  SavingsWithdrawalDestination,
   TransactionFlow,
 } from '../types/advisor.ts';
 import {
   formatCurrency,
+  getAvailableMoneyLeftOverForDeposit,
+  getAvailableSavingsBalanceForGoal,
   getCategoryMeta,
+  getSavingsEntryKind,
   getTodayIsoDate,
   isSavingsCategory,
+  validateTransactionLinks,
 } from '../utils/finance.ts';
 
 interface EditEntryModalProps {
   entry: BudgetEntry | null;
   currency: CurrencyCode;
   categories: CategoryDefinition[];
+  entries: BudgetEntry[];
   loans: LoanObligation[];
   savingsGoals: SavingsGoal[];
   onClose: () => void;
@@ -29,6 +35,7 @@ export function EditEntryModal({
   entry,
   currency,
   categories,
+  entries,
   loans,
   savingsGoals,
   onClose,
@@ -39,16 +46,31 @@ export function EditEntryModal({
   const [category, setCategory] = useState('');
   const [selectedLoanId, setSelectedLoanId] = useState('');
   const [selectedSavingsGoalId, setSelectedSavingsGoalId] = useState('');
+  const [savingsDestination, setSavingsDestination] = useState<
+    SavingsWithdrawalDestination | ''
+  >('');
   const [amountInput, setAmountInput] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!entry) return;
-    const meta = getCategoryMeta(entry.category, categories);
-    setFlow(meta.flow);
+    const savingsKind = getSavingsEntryKind(entry, categories);
+    if (savingsKind === 'spend') {
+      setFlow('income');
+      setCategory('savings_withdrawal');
+      setSavingsDestination('spend_from_savings');
+    } else {
+      const meta = getCategoryMeta(entry.category, categories);
+      setFlow(meta.flow);
+      setCategory(entry.category);
+      setSavingsDestination(
+        savingsKind === 'withdrawal'
+          ? entry.savingsDestination ?? 'return_to_cash'
+          : '',
+      );
+    }
     setDateLabel(entry.dateLabel || getTodayIsoDate());
-    setCategory(entry.category);
     setSelectedLoanId(entry.loanId ?? '');
     setSelectedSavingsGoalId(entry.savingsGoalId ?? '');
     setAmountInput(String(entry.amount));
@@ -61,6 +83,20 @@ export function EditEntryModal({
     [categories, flow],
   );
 
+  const availableMoneyLeftOver = useMemo(
+    () =>
+      entry
+        ? getAvailableMoneyLeftOverForDeposit(
+            entries,
+            loans,
+            categories,
+            dateLabel,
+            entry.id,
+          )
+        : 0,
+    [entry, entries, loans, categories, dateLabel],
+  );
+
   if (!entry) return null;
 
   const activeCategory = flowCategories.some((c) => c.id === category)
@@ -70,6 +106,14 @@ export function EditEntryModal({
   const isLoanPayment = flow === 'expense' && activeCategory === 'loan_payment';
   const savingsKind = isSavingsCategory(activeCategory, categories);
   const isSavingsTransfer = savingsKind !== null;
+  const isSavingsWithdrawal = savingsKind === 'withdrawal';
+
+  const selectedGoal = selectedSavingsGoalId
+    ? savingsGoals.find((g) => g.id === selectedSavingsGoalId)
+    : undefined;
+  const selectedGoalAvailable = selectedGoal
+    ? getAvailableSavingsBalanceForGoal(selectedGoal, entries, categories, entry.id)
+    : 0;
 
   const handleFlowChange = (nextFlow: TransactionFlow) => {
     setFlow(nextFlow);
@@ -79,6 +123,7 @@ export function EditEntryModal({
     }
     setSelectedLoanId('');
     setSelectedSavingsGoalId('');
+    setSavingsDestination('');
     setError(null);
   };
 
@@ -93,12 +138,28 @@ export function EditEntryModal({
       setError('Please enter a short description.');
       return;
     }
-    if (isLoanPayment && loans.length > 0 && !selectedLoanId) {
-      setError('Please select which loan this payment belongs to.');
-      return;
-    }
-    if (isSavingsTransfer && savingsGoals.length > 0 && !selectedSavingsGoalId) {
-      setError('Please select which savings goal this transfer belongs to.');
+
+    const effectiveDate = dateLabel.trim() || getTodayIsoDate();
+    const validation = validateTransactionLinks({
+      categoryId: activeCategory,
+      categories,
+      loans,
+      savingsGoals,
+      selectedLoanId,
+      selectedSavingsGoalId,
+      amount: numericAmount,
+      entries,
+      entryDate: effectiveDate,
+      editingEntryId: entry.id,
+      savingsDestination: isSavingsWithdrawal ? savingsDestination : undefined,
+      requireWithdrawalDestination: isSavingsWithdrawal,
+      currency,
+    });
+    if (!validation.valid) {
+      setError(
+        validation.error ??
+          'Please check the linked loan, savings goal, and available balance.',
+      );
       return;
     }
 
@@ -107,10 +168,15 @@ export function EditEntryModal({
         ? loans.find((l) => l.id === selectedLoanId)
         : undefined;
 
+    const finalCategory =
+      isSavingsWithdrawal && savingsDestination === 'spend_from_savings'
+        ? 'savings_spend'
+        : activeCategory;
+
     onSaveEntry({
       id: entry.id,
-      dateLabel: dateLabel.trim() || getTodayIsoDate(),
-      category: activeCategory,
+      dateLabel: effectiveDate,
+      category: finalCategory,
       description: description.trim(),
       amount: numericAmount,
       ...(isLoanPayment && selectedLoanId
@@ -121,6 +187,9 @@ export function EditEntryModal({
         : {}),
       ...(isSavingsTransfer && selectedSavingsGoalId
         ? { savingsGoalId: selectedSavingsGoalId }
+        : {}),
+      ...(isSavingsWithdrawal && savingsDestination
+        ? { savingsDestination }
         : {}),
     });
     onClose();
@@ -136,7 +205,7 @@ export function EditEntryModal({
       aria-modal="true"
       aria-labelledby="edit-entry-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-[#1f302b] dark:bg-[#111a18]">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-[#1f302b] dark:bg-[#111a18]">
         <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-[#1f302b]">
           <div className="flex items-center gap-2">
             <Pencil className="h-4 w-4 text-teal-700 dark:text-emerald-400" />
@@ -195,7 +264,10 @@ export function EditEntryModal({
                 id="edit-entry-date"
                 type="date"
                 value={dateLabel}
-                onChange={(e) => setDateLabel(e.target.value)}
+                onChange={(e) => {
+                  setDateLabel(e.target.value);
+                  setError(null);
+                }}
                 className={inputClassName}
               />
             </div>
@@ -213,7 +285,10 @@ export function EditEntryModal({
                 step="0.01"
                 min="0"
                 value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
+                onChange={(e) => {
+                  setAmountInput(e.target.value);
+                  setError(null);
+                }}
                 className={`${inputClassName} font-mono tabular-nums`}
               />
             </div>
@@ -231,6 +306,7 @@ export function EditEntryModal({
               value={activeCategory}
               onChange={(e) => {
                 setCategory(e.target.value);
+                setSavingsDestination('');
                 setError(null);
               }}
               className={inputClassName}
@@ -254,7 +330,10 @@ export function EditEntryModal({
               <select
                 id="edit-entry-loan"
                 value={selectedLoanId}
-                onChange={(e) => setSelectedLoanId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedLoanId(e.target.value);
+                  setError(null);
+                }}
                 className={inputClassName}
               >
                 <option value="">Select loan...</option>
@@ -278,7 +357,10 @@ export function EditEntryModal({
               <select
                 id="edit-entry-savings-goal"
                 value={selectedSavingsGoalId}
-                onChange={(e) => setSelectedSavingsGoalId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedSavingsGoalId(e.target.value);
+                  setError(null);
+                }}
                 className={inputClassName}
               >
                 <option value="">Select savings goal...</option>
@@ -288,6 +370,62 @@ export function EditEntryModal({
                   </option>
                 ))}
               </select>
+              {savingsKind === 'deposit' && (
+                <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  Available Money Left Over: {formatCurrency(Math.max(0, availableMoneyLeftOver), currency)}
+                </p>
+              )}
+              {isSavingsWithdrawal && selectedGoal && (
+                <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  Available in {selectedGoal.name}: {formatCurrency(selectedGoalAvailable, currency)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {isSavingsWithdrawal && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-[#243833] dark:bg-[#0d1412]">
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Where does this withdrawn savings money go?
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavingsDestination('return_to_cash');
+                    setError(null);
+                  }}
+                  aria-pressed={savingsDestination === 'return_to_cash'}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    savingsDestination === 'return_to_cash'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300'
+                  }`}
+                >
+                  <span className="block font-semibold">Return to Money Left Over</span>
+                  <span className="mt-0.5 block text-[11px] opacity-80">
+                    Adds the withdrawn amount back (+amount) to Money Left Over.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavingsDestination('spend_from_savings');
+                    setError(null);
+                  }}
+                  aria-pressed={savingsDestination === 'spend_from_savings'}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    savingsDestination === 'spend_from_savings'
+                      ? 'border-teal-700 bg-teal-50 text-teal-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300'
+                  }`}
+                >
+                  <span className="block font-semibold">Spend / Purchase Using Savings</span>
+                  <span className="mt-0.5 block text-[11px] opacity-80">
+                    Deducts only from the savings goal without double-deducting Money Left Over.
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
