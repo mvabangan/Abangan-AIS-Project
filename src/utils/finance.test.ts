@@ -17,6 +17,7 @@ import {
   formatCurrency,
   formatFriendlyAdvisorError,
   formatRecurrenceLabel,
+  getConciseReminderBadge,
   getDayBreakdown,
   getDaysUntilDue,
   getDueLoansAlertList,
@@ -34,6 +35,7 @@ import {
   normalizeLoanPaymentToCadence,
   paginateItems,
   parseChatTransaction,
+  sortDayReminderOccurrences,
   syncLoansWithEntries,
   syncSavingsGoalsWithEntries,
   validateAdvisorRequest,
@@ -1252,6 +1254,39 @@ test('expandReminderOccurrences handles one-time, weekly, monthly, monthly_days 
   // On 2026-11-14, 2026-11-15 is due tomorrow (leadDays: 1 -> inAlertWindow = true)
   const weeklyAlerts = getDueRemindersAlertList([weeklyRem], '2026-11-14');
   assert.ok(weeklyAlerts.some((a) => a.occurrenceDate === '2026-11-15' && a.urgencyLabel === 'Due tomorrow'));
+});
+
+test('getConciseReminderBadge and sortDayReminderOccurrences map statuses and prioritize actionable bills', () => {
+  const baseRem: CalendarReminder = {
+    id: 'r-1',
+    title: 'Rent',
+    amount: 3000,
+    startDate: '2026-12-03',
+    leadDays: 3,
+    recurrence: 'monthly',
+    endCondition: 'never',
+    completedDates: [],
+    createdAt: '2026-12-01',
+  };
+
+  const dueTodayOcc = expandReminderOccurrences([baseRem], '2026-12-03', '2026-12-03', '2026-12-03')[0];
+  assert.deepEqual(getConciseReminderBadge(dueTodayOcc), { label: 'Due today', tone: 'due_today' });
+
+  const upcomingOcc = expandReminderOccurrences([baseRem], '2026-12-03', '2026-12-03', '2026-12-01')[0];
+  assert.deepEqual(getConciseReminderBadge(upcomingOcc), { label: 'Upcoming', tone: 'upcoming' });
+
+  const overdueOcc = expandReminderOccurrences([baseRem], '2026-12-03', '2026-12-03', '2026-12-05')[0];
+  assert.deepEqual(getConciseReminderBadge(overdueOcc), { label: 'Overdue', tone: 'overdue' });
+
+  const paidRem: CalendarReminder = { ...baseRem, id: 'r-2', title: 'Alpha Paid', completedDates: ['2026-12-03'] };
+  const paidOcc = expandReminderOccurrences([paidRem], '2026-12-03', '2026-12-03', '2026-12-03')[0];
+  assert.deepEqual(getConciseReminderBadge(paidOcc), { label: 'Paid', tone: 'paid' });
+
+  const sorted = sortDayReminderOccurrences([paidOcc, dueTodayOcc]);
+  assert.deepEqual(
+    sorted.map((o) => o.reminder.title),
+    ['Rent', 'Alpha Paid'],
+  );
 });
 
 

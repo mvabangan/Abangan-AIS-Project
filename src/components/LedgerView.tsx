@@ -5,6 +5,8 @@ import {
   ArrowRight,
   BellRing,
   Check,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Pencil,
   PiggyBank,
@@ -36,6 +38,7 @@ import {
   formatCurrency,
   formatRecurrenceLabel,
   getCategoryMeta,
+  getConciseReminderBadge,
   getDayBreakdown,
   getDueLoansAlertList,
   getDueRemindersAlertList,
@@ -44,6 +47,7 @@ import {
   getSavingsSummary,
   getTodayIsoDate,
   paginateItems,
+  sortDayReminderOccurrences,
 } from '../utils/finance.ts';
 import { DayDetailsModal, type ReminderSaveInput } from './DayDetailsModal.tsx';
 import { EditEntryModal } from './EditEntryModal.tsx';
@@ -129,12 +133,14 @@ export function LedgerView({
   const [dayModalOpen, setDayModalOpen] = useState(false);
   const [dayModalDateIso, setDayModalDateIso] = useState(selectedDate);
   const [dayModalOpenReminderForm, setDayModalOpenReminderForm] = useState(false);
+  const [showAllDayReminders, setShowAllDayReminders] = useState(false);
   const noteFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setIsEditingNote(false);
     setNoteDraft((dailyNotes[selectedDate] ?? '').trim());
     setNoteSavedFeedback(false);
+    setShowAllDayReminders(false);
   }, [selectedDate]);
 
   useEffect(() => {
@@ -178,9 +184,16 @@ export function LedgerView({
   };
 
   const selectedDayReminders = useMemo(
-    () => expandReminderOccurrences(reminders, selectedDate, selectedDate, todayIso),
+    () =>
+      sortDayReminderOccurrences(
+        expandReminderOccurrences(reminders, selectedDate, selectedDate, todayIso),
+      ),
     [reminders, selectedDate, todayIso],
   );
+  const visibleDayReminders = showAllDayReminders
+    ? selectedDayReminders
+    : selectedDayReminders.slice(0, 2);
+  const hasOverflowDayReminders = selectedDayReminders.length > 2;
 
   const sparklines = useMemo(
     () => buildSummarySparklines(entries, selectedDate, categories, 7),
@@ -895,75 +908,200 @@ export function LedgerView({
             </div>
 
             <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#1c2b27]">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Daily Note · {formatCalendarDate(selectedDate)}
-                </span>
-                {noteSavedFeedback && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Note saved for {formatCalendarDate(selectedDate)}</span>
-                  </span>
-                )}
-              </div>
-
-              {isEditingNote ? (
-                <div className="space-y-2.5">
-                  <label htmlFor="selected-day-note" className="sr-only">
-                    Daily Note for {formatCalendarDate(selectedDate)}
-                  </label>
-                  <textarea
-                    id="selected-day-note"
-                    rows={3}
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.target.value)}
-                    placeholder="Write what happened this day (e.g., busy market, rainy afternoon, cash box count)..."
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 dark:border-[#243833] dark:bg-[#0b1110] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-500/20"
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={handleCancelNoteEdit}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveSelectedDayNote}
-                      className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
-                    >
-                      Save
-                    </button>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
+                {/* Left Column: Daily Note */}
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      Daily Note · {formatCalendarDate(selectedDate)}
+                    </span>
+                    {noteSavedFeedback && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Note saved for {formatCalendarDate(selectedDate)}</span>
+                      </span>
+                    )}
                   </div>
+
+                  {isEditingNote ? (
+                    <div className="space-y-2.5">
+                      <label htmlFor="selected-day-note" className="sr-only">
+                        Daily Note for {formatCalendarDate(selectedDate)}
+                      </label>
+                      <textarea
+                        id="selected-day-note"
+                        rows={3}
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        placeholder="Write what happened this day (e.g., busy market, rainy afternoon, cash box count)..."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/20 dark:border-[#243833] dark:bg-[#0b1110] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-500/20"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCancelNoteEdit}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveSelectedDayNote}
+                          className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  ) : savedNote ? (
+                    <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-3 dark:border-[#22352f] dark:bg-[#0d1412]">
+                      <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                        {savedNote}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleStartAddingOrEditingNote}
+                        aria-label="Edit daily note"
+                        title="Edit daily note"
+                        className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-teal-700 dark:text-slate-400 dark:hover:bg-[#16221f] dark:hover:text-emerald-400 transition-colors shrink-0"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={handleStartAddingOrEditingNote}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
+                        <span>Add Note</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ) : savedNote ? (
-                <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-3 dark:border-[#22352f] dark:bg-[#0d1412]">
-                  <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
-                    {savedNote}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleStartAddingOrEditingNote}
-                    aria-label="Edit daily note"
-                    title="Edit daily note"
-                    className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-teal-700 dark:text-slate-400 dark:hover:bg-[#16221f] dark:hover:text-emerald-400 transition-colors shrink-0"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
+
+                {/* Right Column: Compact Reminders Box (slim title + status chips only) */}
+                <div
+                  data-testid="day-snapshot-reminders"
+                  className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-[#22352f] dark:bg-[#0d1412]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <BellRing className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        Reminders
+                      </span>
+                      {selectedDayReminders.length > 0 && (
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 tabular-nums dark:bg-[#1a2a25] dark:text-slate-300">
+                          {selectedDayReminders.length}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {selectedDayReminders.length === 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        No reminders on this date
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openDayModalFor(selectedDate, true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                        <span>Add Reminder</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-1.5">
+                      <ul className="space-y-1.5">
+                        {visibleDayReminders.map((occ) => {
+                          const badge = getConciseReminderBadge(occ);
+                          const isPaid = occ.status === 'paid';
+                          const dotClass =
+                            badge.tone === 'paid'
+                              ? 'bg-emerald-500 dark:bg-emerald-400'
+                              : badge.tone === 'overdue'
+                                ? 'bg-red-500 dark:bg-red-400'
+                                : badge.tone === 'due_today'
+                                  ? 'bg-amber-500 dark:bg-amber-400'
+                                  : 'bg-sky-500 dark:bg-sky-400';
+                          const badgeClass =
+                            badge.tone === 'paid'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                              : badge.tone === 'overdue'
+                                ? 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
+                                : badge.tone === 'due_today'
+                                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300'
+                                  : 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300';
+
+                          return (
+                            <li key={`${occ.reminder.id}-${occ.occurrenceDate}`}>
+                              <button
+                                type="button"
+                                onClick={() => openDayModalFor(selectedDate, false)}
+                                aria-label={`${occ.reminder.title} (${badge.label}) — Open Day Details`}
+                                className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                  isPaid
+                                    ? 'border-emerald-200/80 bg-emerald-50/50 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35'
+                                    : badge.tone === 'overdue'
+                                      ? 'border-red-200 bg-red-50/60 hover:bg-red-50 dark:border-red-900/70 dark:bg-red-950/25 dark:hover:bg-red-950/40'
+                                      : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50/80 dark:border-[#1f302b] dark:bg-[#111a18] dark:hover:border-emerald-800 dark:hover:bg-[#15211e]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotClass}`}
+                                  />
+                                  <span
+                                    className={`font-medium truncate ${
+                                      isPaid
+                                        ? 'line-through text-slate-500 dark:text-slate-400'
+                                        : 'text-slate-800 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {occ.reminder.title}
+                                  </span>
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${badgeClass}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      {hasOverflowDayReminders && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllDayReminders((prev) => !prev)}
+                          aria-expanded={showAllDayReminders}
+                          className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-teal-700 hover:underline dark:text-emerald-400"
+                        >
+                          {showAllDayReminders ? (
+                            <>
+                              <ChevronUp className="h-3 w-3" />
+                              <span>Show less</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="h-3 w-3" />
+                              <span>+{selectedDayReminders.length - 2} more</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div>
-                  <button
-                    type="button"
-                    onClick={handleStartAddingOrEditingNote}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors"
-                  >
-                    <Plus className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
-                    <span>Add Note</span>
-                  </button>
-                </div>
-              )}
+              </div>
             </div>
           </div>
         </div>

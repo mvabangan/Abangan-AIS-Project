@@ -245,6 +245,9 @@ export function DayDetailsModal({
 
     resetFormToDate(dateIso);
     setShowForm(false);
+    if (initialShowReminderForm) {
+      onClose();
+    }
   };
 
   const inputClassName =
@@ -261,26 +264,34 @@ export function DayDetailsModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f302b]">
           <div className="flex items-center gap-2.5">
-            <CalendarDays className="h-4 w-4 text-teal-700 dark:text-emerald-400" />
+            {showForm ? (
+              <BellRing className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            ) : (
+              <CalendarDays className="h-4 w-4 text-teal-700 dark:text-emerald-400" />
+            )}
             <div>
               <h2
                 id="day-details-title"
                 className="font-display text-base font-bold text-slate-900 dark:text-slate-50"
               >
-                Day Details · {formatCalendarDate(dateIso)}
+                {showForm
+                  ? `${editingReminderId ? 'Edit Reminder or Bill' : 'Add Reminder or Bill'} · ${formatCalendarDate(dateIso)}`
+                  : `Day Details · ${formatCalendarDate(dateIso)}`}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                {breakdown.entries.length}{' '}
-                {breakdown.entries.length === 1 ? 'transaction' : 'transactions'} ·{' '}
-                {dayReminders.length}{' '}
-                {dayReminders.length === 1 ? 'reminder' : 'reminders'}
-              </p>
+              {!showForm && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  {breakdown.entries.length}{' '}
+                  {breakdown.entries.length === 1 ? 'transaction' : 'transactions'} ·{' '}
+                  {dayReminders.length}{' '}
+                  {dayReminders.length === 1 ? 'reminder' : 'reminders'}
+                </p>
+              )}
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close day details"
+            aria-label={showForm ? 'Close reminder form' : 'Close day details'}
             className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#16221f] dark:hover:text-slate-200 transition-colors"
           >
             <X className="h-4 w-4" />
@@ -289,87 +300,18 @@ export function DayDetailsModal({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Summary Strip */}
-          <div className="grid grid-cols-1 divide-y divide-slate-200 rounded-lg border border-slate-200 sm:grid-cols-3 sm:divide-y-0 sm:divide-x dark:divide-[#1f302b] dark:border-[#1f302b] dark:bg-[#0d1412]">
-            <div className="p-3.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Money In (Income)</p>
-              <p className="mt-1 font-mono text-base font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                +{formatCurrency(breakdown.incomeTotal, currency)}
+          {showForm && onSaveReminder ? (
+            <form
+              onSubmit={handleSubmitReminder}
+              className="space-y-4"
+            >
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {editingReminderId
+                  ? 'Update this recurring or one-time bill reminder.'
+                  : 'Schedule a bill, rent, delivery, or task reminder on your store calendar.'}
               </p>
-            </div>
-            <div className="p-3.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Money Out (Expense)</p>
-              <p className="mt-1 font-mono text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                -{formatCurrency(breakdown.expenseTotal, currency)}
-              </p>
-            </div>
-            <div className="p-3.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Day Net</p>
-              <p
-                className={`mt-1 font-mono text-base font-semibold tabular-nums ${
-                  breakdown.netTotal < 0
-                    ? 'text-red-700 dark:text-red-400'
-                    : breakdown.netTotal > 0
-                      ? 'text-teal-700 dark:text-emerald-400'
-                      : 'text-slate-900 dark:text-slate-100'
-                }`}
-              >
-                {formatCurrency(breakdown.netTotal, currency)}
-              </p>
-            </div>
-          </div>
 
-          {/* Reminders & Upcoming Bills Section */}
-          <section
-            aria-label="Reminders and bills on this date"
-            className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 dark:border-[#1f302b] dark:bg-[#0d1412]"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BellRing className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Reminders & Bills on {formatCalendarDate(dateIso)}
-                </h3>
-              </div>
-              {onSaveReminder && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (showForm) {
-                      resetFormToDate(dateIso);
-                      setShowForm(false);
-                    } else {
-                      resetFormToDate(dateIso);
-                      setShowForm(true);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
-                >
-                  {showForm ? (
-                    <>
-                      <X className="h-3.5 w-3.5" />
-                      <span>Cancel</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
-                      <span>Add Reminder</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-
-            {showForm && onSaveReminder && (
-              <form
-                onSubmit={handleSubmitReminder}
-                className="mt-3 space-y-3 rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#243833] dark:bg-[#111a18]"
-              >
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {editingReminderId ? 'Edit Reminder Series' : 'New Reminder or Upcoming Bill'}
-                </p>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                   <div className="sm:col-span-6">
                     <label
                       htmlFor="rem-title"
@@ -625,24 +567,93 @@ export function DayDetailsModal({
                   </p>
                 )}
 
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
-                  >
-                    {editingReminderId ? 'Save Series Changes' : 'Save Reminder'}
-                  </button>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-[#1f302b]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFormToDate(dateIso);
+                    if (initialShowReminderForm) {
+                      onClose();
+                    } else {
+                      setShowForm(false);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors"
+                >
+                  {initialShowReminderForm ? 'Cancel' : 'Back to Day Details'}
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
+                >
+                  {editingReminderId ? 'Save Series Changes' : 'Save Reminder'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {/* Summary Strip */}
+              <div className="grid grid-cols-1 divide-y divide-slate-200 rounded-lg border border-slate-200 sm:grid-cols-3 sm:divide-y-0 sm:divide-x dark:divide-[#1f302b] dark:border-[#1f302b] dark:bg-[#0d1412]">
+                <div className="p-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Money In (Income)</p>
+                  <p className="mt-1 font-mono text-base font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    +{formatCurrency(breakdown.incomeTotal, currency)}
+                  </p>
                 </div>
-              </form>
-            )}
+                <div className="p-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Money Out (Expense)</p>
+                  <p className="mt-1 font-mono text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                    -{formatCurrency(breakdown.expenseTotal, currency)}
+                  </p>
+                </div>
+                <div className="p-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Day Net</p>
+                  <p
+                    className={`mt-1 font-mono text-base font-semibold tabular-nums ${
+                      breakdown.netTotal < 0
+                        ? 'text-red-700 dark:text-red-400'
+                        : breakdown.netTotal > 0
+                          ? 'text-teal-700 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {formatCurrency(breakdown.netTotal, currency)}
+                  </p>
+                </div>
+              </div>
 
-            {dayReminders.length === 0 ? (
-              !showForm && (
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  No bills or reminders scheduled on this date.
-                </p>
-              )
-            ) : (
+              {/* Reminders & Upcoming Bills Section */}
+              <section
+                aria-label="Reminders and bills on this date"
+                className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 dark:border-[#1f302b] dark:bg-[#0d1412]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BellRing className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Reminders & Bills on {formatCalendarDate(dateIso)}
+                    </h3>
+                  </div>
+                  {onSaveReminder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetFormToDate(dateIso);
+                        setShowForm(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#15211e] dark:text-slate-200 dark:hover:bg-[#1c2b27] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-teal-700 dark:text-emerald-400" />
+                      <span>Add Reminder</span>
+                    </button>
+                  )}
+                </div>
+
+                {dayReminders.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    No bills or reminders scheduled on this date.
+                  </p>
+                ) : (
               <div className="mt-3 space-y-2">
                 {dayReminders.map((occ) => {
                   const isPaid = occ.status === 'paid';
@@ -912,17 +923,21 @@ export function DayDetailsModal({
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
 
-        <div className="flex justify-end border-t border-slate-200 px-5 py-3 dark:border-[#1f302b]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
-          >
-            Done
-          </button>
-        </div>
+        {!showForm && (
+          <div className="flex justify-end border-t border-slate-200 px-5 py-3 dark:border-[#1f302b]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors"
+            >
+              Done
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

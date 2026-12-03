@@ -2297,6 +2297,40 @@ export function getDueRemindersAlertList(
     });
 }
 
+export type ConciseReminderBadgeTone = 'paid' | 'overdue' | 'due_today' | 'upcoming';
 
+export interface ConciseReminderBadge {
+  label: 'Paid' | 'Overdue' | 'Due today' | 'Upcoming';
+  tone: ConciseReminderBadgeTone;
+}
 
+export function getConciseReminderBadge(
+  occurrence: Pick<ReminderOccurrence, 'status' | 'daysUntilDue'>,
+): ConciseReminderBadge {
+  if (occurrence.status === 'paid') {
+    return { label: 'Paid', tone: 'paid' };
+  }
+  if (occurrence.status === 'overdue') {
+    return { label: 'Overdue', tone: 'overdue' };
+  }
+  if (occurrence.daysUntilDue === 0) {
+    return { label: 'Due today', tone: 'due_today' };
+  }
+  return { label: 'Upcoming', tone: 'upcoming' };
+}
 
+export function sortDayReminderOccurrences(
+  occurrences: ReminderOccurrence[],
+): ReminderOccurrence[] {
+  const rank = (occ: ReminderOccurrence): number => {
+    if (occ.status === 'overdue') return 0;
+    if (occ.status === 'upcoming' && occ.daysUntilDue === 0) return 1;
+    if (occ.status === 'upcoming') return 2;
+    return 3;
+  };
+  return [...occurrences].sort((a, b) => {
+    const rDiff = rank(a) - rank(b);
+    if (rDiff !== 0) return rDiff;
+    return a.reminder.title.localeCompare(b.reminder.title);
+  });
+}
