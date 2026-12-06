@@ -37,6 +37,7 @@ import {
   formatCalendarDate,
   formatCurrency,
   formatRecurrenceLabel,
+  getActiveSavingsGoals,
   getCategoryMeta,
   getConciseReminderBadge,
   getDayBreakdown,
@@ -242,6 +243,10 @@ export function LedgerView({
     [selectedDate, entries, categories, dailyNotes],
   );
 
+  const activeSavingsGoals = useMemo(
+    () => getActiveSavingsGoals(savingsGoals),
+    [savingsGoals],
+  );
   const savingsSummary = useMemo(() => getSavingsSummary(savingsGoals), [savingsGoals]);
 
   const filteredEntries = useMemo(() => {
@@ -754,7 +759,7 @@ export function LedgerView({
               </button>
             </div>
 
-            {savingsGoals.length === 0 ? (
+            {activeSavingsGoals.length === 0 ? (
               <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-6 text-center dark:border-[#1f302b] dark:bg-[#0d1412]">
                 <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   No savings goals yet
@@ -802,7 +807,7 @@ export function LedgerView({
                 </div>
 
                 <div className="space-y-2.5">
-                  {savingsGoals.slice(0, 3).map((goal) => {
+                  {activeSavingsGoals.slice(0, 3).map((goal) => {
                     const target = Math.max(0, Number(goal.targetAmount) || 0);
                     const saved = Math.max(0, Number(goal.currentAmount) || 0);
                     const pct =
@@ -836,14 +841,14 @@ export function LedgerView({
             )}
           </div>
 
-          {savingsGoals.length > 3 && (
+          {activeSavingsGoals.length > 3 && (
             <button
               type="button"
               onClick={onGoToSavings}
               className="mt-3 text-left text-xs font-medium text-teal-700 hover:underline dark:text-emerald-400"
             >
-              +{savingsGoals.length - 3} more{' '}
-              {savingsGoals.length - 3 === 1 ? 'goal' : 'goals'} in Savings
+              +{activeSavingsGoals.length - 3} more{' '}
+              {activeSavingsGoals.length - 3 === 1 ? 'goal' : 'goals'} in Savings
             </button>
           )}
         </section>

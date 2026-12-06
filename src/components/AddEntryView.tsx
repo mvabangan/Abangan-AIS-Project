@@ -18,15 +18,12 @@ import type {
   EntryCategory,
   LoanObligation,
   SavingsGoal,
-  SavingsWithdrawalDestination,
   TransactionFlow,
 } from '../types/advisor.ts';
 import {
   DEFAULT_PAGE_SIZE,
   formatCalendarDate,
   formatCurrency,
-  getAvailableMoneyLeftOverForDeposit,
-  getAvailableSavingsBalanceForGoal,
   getEntryDisplayInfo,
   getTodayIsoDate,
   isSavingsCategory,
@@ -44,7 +41,6 @@ export interface AddEntryPrefill {
   amount?: number;
   description?: string;
   dateLabel?: string;
-  savingsGoalId?: string;
   reminderId?: string;
   reminderOccurrenceDate?: string;
 }
@@ -65,7 +61,6 @@ interface AddEntryViewProps {
   onDeleteCategory: (id: string) => { ok: boolean; error?: string };
   onGoToDashboard: () => void;
   onGoToLoans: () => void;
-  onGoToSavings: () => void;
 }
 
 export function AddEntryView({
@@ -84,14 +79,16 @@ export function AddEntryView({
   onDeleteCategory,
   onGoToDashboard,
   onGoToLoans,
-  onGoToSavings,
 }: AddEntryViewProps) {
   const [flow, setFlow] = useState<TransactionFlow>('income');
   const [dateLabel, setDateLabel] = useState(() => getTodayIsoDate());
   const [manageCatsOpen, setManageCatsOpen] = useState(false);
 
   const flowCategories = useMemo(
-    () => categories.filter((c) => c.flow === flow),
+    () =>
+      categories.filter(
+        (c) => c.flow === flow && isSavingsCategory(c.id, categories) === null,
+      ),
     [categories, flow],
   );
 
@@ -101,13 +98,12 @@ export function AddEntryView({
   );
 
   const [category, setCategory] = useState<EntryCategory>(
-    () => categories.find((c) => c.flow === 'income')?.id ?? 'income',
+    () =>
+      categories.find(
+        (c) => c.flow === 'income' && isSavingsCategory(c.id, categories) === null,
+      )?.id ?? 'income',
   );
   const [selectedLoanId, setSelectedLoanId] = useState('');
-  const [selectedSavingsGoalId, setSelectedSavingsGoalId] = useState('');
-  const [savingsDestination, setSavingsDestination] = useState<
-    SavingsWithdrawalDestination | ''
-  >('');
   const [description, setDescription] = useState('');
   const [amountInput, setAmountInput] = useState('');
   const [activeReminderLink, setActiveReminderLink] = useState<{
@@ -131,8 +127,6 @@ export function AddEntryView({
     }
     setDescription(prefill.description ?? '');
     setSelectedLoanId('');
-    setSelectedSavingsGoalId(prefill.savingsGoalId ?? '');
-    setSavingsDestination('');
     setActiveReminderLink(
       prefill.reminderId && prefill.reminderOccurrenceDate
         ? {
@@ -161,33 +155,16 @@ export function AddEntryView({
     : (flowCategories[0]?.id ?? '');
 
   const isLoanPayment = flow === 'expense' && activeCategory === 'loan_payment';
-  const savingsKind = isSavingsCategory(activeCategory, categories);
-  const isSavingsTransfer = savingsKind !== null;
-  const isSavingsWithdrawal = savingsKind === 'withdrawal';
-  const hasSecondarySelect = isLoanPayment || isSavingsTransfer;
-
-  const availableMoneyLeftOver = useMemo(
-    () =>
-      getAvailableMoneyLeftOverForDeposit(entries, loans, categories, dateLabel),
-    [entries, loans, categories, dateLabel],
-  );
-
-  const selectedGoal = selectedSavingsGoalId
-    ? savingsGoals.find((g) => g.id === selectedSavingsGoalId)
-    : undefined;
-  const selectedGoalSaved = selectedGoal
-    ? getAvailableSavingsBalanceForGoal(selectedGoal, entries, categories)
-    : 0;
 
   const handleFlowSwitch = (nextFlow: TransactionFlow) => {
     setFlow(nextFlow);
-    const firstMatch = categories.find((c) => c.flow === nextFlow);
+    const firstMatch = categories.find(
+      (c) => c.flow === nextFlow && isSavingsCategory(c.id, categories) === null,
+    );
     if (firstMatch) {
       setCategory(firstMatch.id);
     }
     setSelectedLoanId('');
-    setSelectedSavingsGoalId('');
-    setSavingsDestination('');
     setFormError(null);
   };
 
@@ -195,18 +172,6 @@ export function AddEntryView({
     setCategory(nextCategory);
     if (nextCategory !== 'loan_payment') {
       setSelectedLoanId('');
-    }
-    const nextSavingsKind = isSavingsCategory(nextCategory, categories);
-    if (nextSavingsKind === null) {
-      setSelectedSavingsGoalId('');
-      setSavingsDestination('');
-    } else {
-      if (savingsGoals.length === 1 && !selectedSavingsGoalId) {
-        setSelectedSavingsGoalId(savingsGoals[0].id);
-      }
-      if (nextSavingsKind !== 'withdrawal') {
-        setSavingsDestination('');
-      }
     }
     setFormError(null);
   };
@@ -221,28 +186,6 @@ export function AddEntryView({
       if (!amountInput.trim() && chosenLoan.paymentPerPeriod > 0) {
         setAmountInput(
           String(Math.min(chosenLoan.paymentPerPeriod, chosenLoan.remainingBalance)),
-        );
-      }
-    }
-    setFormError(null);
-  };
-
-  const handleSavingsGoalSelect = (nextGoalId: string) => {
-    setSelectedSavingsGoalId(nextGoalId);
-    const chosenGoal = savingsGoals.find((g) => g.id === nextGoalId);
-    if (chosenGoal) {
-      if (
-        !description.trim() ||
-        description.startsWith('Deposit to ') ||
-        description.startsWith('Withdrawal from ') ||
-        description.startsWith('Purchase from ')
-      ) {
-        setDescription(
-          isSavingsWithdrawal
-            ? savingsDestination === 'spend_from_savings'
-              ? `Purchase from ${chosenGoal.name}`
-              : `Withdrawal from ${chosenGoal.name}`
-            : `Deposit to ${chosenGoal.name}`,
         );
       }
     }
@@ -270,18 +213,14 @@ export function AddEntryView({
       loans,
       savingsGoals,
       selectedLoanId,
-      selectedSavingsGoalId,
       amount: numericAmount,
       entries,
       entryDate: effectiveDate,
-      savingsDestination: isSavingsWithdrawal ? savingsDestination : undefined,
-      requireWithdrawalDestination: isSavingsWithdrawal,
       currency,
     });
     if (!linkValidation.valid) {
       setFormError(
-        linkValidation.error ??
-          'Please check your linked loan, savings goal, or available balance.',
+        linkValidation.error ?? 'Please check your linked loan or entry details.',
       );
       return;
     }
@@ -289,40 +228,21 @@ export function AddEntryView({
     const linkedLoan = isLoanPayment
       ? activeLoans.find((l) => l.id === selectedLoanId)
       : undefined;
-    const linkedGoal = isSavingsTransfer
-      ? savingsGoals.find((g) => g.id === selectedSavingsGoalId)
-      : undefined;
-
-    const isSpendFromSavings =
-      isSavingsWithdrawal && savingsDestination === 'spend_from_savings';
 
     const trimmedDesc =
-      description.trim() ||
-      (linkedLoan
-        ? `Payment to ${linkedLoan.lenderName}`
-        : linkedGoal
-          ? isSpendFromSavings
-            ? `Purchase from ${linkedGoal.name}`
-            : isSavingsWithdrawal
-              ? `Withdrawal from ${linkedGoal.name}`
-              : `Deposit to ${linkedGoal.name}`
-          : '');
+      description.trim() || (linkedLoan ? `Payment to ${linkedLoan.lenderName}` : '');
 
     if (!trimmedDesc) {
       setFormError('Please type a short description for this transaction.');
       return;
     }
 
-    const finalCategory = isSpendFromSavings ? 'savings_spend' : activeCategory;
-
     onAddEntry({
       dateLabel: effectiveDate,
-      category: finalCategory,
+      category: activeCategory,
       description: trimmedDesc,
       amount: numericAmount,
       ...(linkedLoan ? { loanId: linkedLoan.id, loanName: linkedLoan.lenderName } : {}),
-      ...(linkedGoal ? { savingsGoalId: linkedGoal.id } : {}),
-      ...(isSavingsWithdrawal && savingsDestination ? { savingsDestination } : {}),
     });
 
     if (activeReminderLink) {
@@ -337,21 +257,15 @@ export function AddEntryView({
 
     setRecentPage(1);
 
-    const sign = isSpendFromSavings ? '' : flow === 'income' ? '+' : '-';
+    const sign = flow === 'income' ? '+' : '-';
     setLastAddedMessage(
       linkedLoan
         ? `Saved "${trimmedDesc}" (${sign}${formatCurrency(numericAmount, currency)}) and updated ${linkedLoan.lenderName}'s balance.`
-        : linkedGoal
-          ? isSpendFromSavings
-            ? `Saved "${trimmedDesc}" (${formatCurrency(numericAmount, currency)} paid directly from "${linkedGoal.name}") without changing Money Left Over.`
-            : `Saved "${trimmedDesc}" (${sign}${formatCurrency(numericAmount, currency)}) and updated "${linkedGoal.name}".`
-          : `Saved "${trimmedDesc}" (${sign}${formatCurrency(numericAmount, currency)}) to your store log.`,
+        : `Saved "${trimmedDesc}" (${sign}${formatCurrency(numericAmount, currency)}) to your store log.`,
     );
     setDescription('');
     setAmountInput('');
     setSelectedLoanId('');
-    setSelectedSavingsGoalId('');
-    setSavingsDestination('');
     setFormError(null);
   };
 
@@ -463,7 +377,7 @@ export function AddEntryView({
             />
           </div>
 
-          <div className={hasSecondarySelect ? 'sm:col-span-3' : 'sm:col-span-5'}>
+          <div className={isLoanPayment ? 'sm:col-span-3' : 'sm:col-span-5'}>
             <label
               htmlFor="entry-category"
               className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5"
@@ -513,40 +427,7 @@ export function AddEntryView({
             </div>
           )}
 
-          {isSavingsTransfer && (
-            <div className="sm:col-span-3">
-              <label
-                htmlFor="entry-savings-goal-id"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5"
-              >
-                Which Savings Goal?{' '}
-                {savingsGoals.length > 0 && (
-                  <span className="text-red-600 dark:text-red-400">*</span>
-                )}
-              </label>
-              <select
-                id="entry-savings-goal-id"
-                required={savingsGoals.length > 0}
-                value={selectedSavingsGoalId}
-                onChange={(e) => handleSavingsGoalSelect(e.target.value)}
-                className={inputClassName}
-              >
-                <option value="">
-                  {savingsGoals.length === 0
-                    ? 'No savings goals yet'
-                    : 'Select a savings goal...'}
-                </option>
-                {savingsGoals.map((goal) => (
-                  <option key={goal.id} value={goal.id}>
-                    {goal.name} ({formatCurrency(goal.currentAmount, currency)} /{' '}
-                    {formatCurrency(goal.targetAmount, currency)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className={hasSecondarySelect ? 'sm:col-span-3' : 'sm:col-span-4'}>
+          <div className={isLoanPayment ? 'sm:col-span-3' : 'sm:col-span-4'}>
             <label
               htmlFor="entry-amount"
               className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5"
@@ -568,81 +449,6 @@ export function AddEntryView({
             />
           </div>
 
-          {savingsKind === 'deposit' && savingsGoals.length > 0 && (
-            <div className="sm:col-span-12 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-700 dark:border-[#1f302b] dark:bg-[#0d1412] dark:text-slate-300">
-              <span>
-                Savings Deposit sets aside cash from your business till into your savings goal. Available{' '}
-                <strong>Money Left Over</strong>:{' '}
-              </span>
-              <span
-                className={`font-mono font-semibold tabular-nums ${
-                  availableMoneyLeftOver <= 0
-                    ? 'text-red-700 dark:text-red-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
-                }`}
-              >
-                {formatCurrency(Math.max(0, availableMoneyLeftOver), currency)}
-              </span>
-            </div>
-          )}
-
-          {isSavingsWithdrawal && savingsGoals.length > 0 && (
-            <div className="sm:col-span-12 space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-[#1f302b] dark:bg-[#0d1412]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Where is this withdrawn savings money going?{' '}
-                  <span className="text-red-600 dark:text-red-400">*</span>
-                </p>
-                {selectedGoal && (
-                  <span className="font-mono text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                    Saved in {selectedGoal.name}:{' '}
-                    <strong className="text-teal-700 dark:text-emerald-400">
-                      {formatCurrency(selectedGoalSaved, currency)}
-                    </strong>
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSavingsDestination('return_to_cash');
-                    setFormError(null);
-                  }}
-                  aria-pressed={savingsDestination === 'return_to_cash'}
-                  className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors ${
-                    savingsDestination === 'return_to_cash'
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300 dark:hover:bg-[#15211e]'
-                  }`}
-                >
-                  <span className="block font-semibold">Return to Money Left Over</span>
-                  <span className="mt-0.5 block text-[11px] opacity-80">
-                    Deducts from the goal and adds +amount back into available business cash.
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSavingsDestination('spend_from_savings');
-                    setFormError(null);
-                  }}
-                  aria-pressed={savingsDestination === 'spend_from_savings'}
-                  className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors ${
-                    savingsDestination === 'spend_from_savings'
-                      ? 'border-teal-700 bg-teal-50 text-teal-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300 dark:hover:bg-[#15211e]'
-                  }`}
-                >
-                  <span className="block font-semibold">Spend / Purchase Using Savings</span>
-                  <span className="mt-0.5 block text-[11px] opacity-80">
-                    Deducts only from the savings goal without changing Money Left Over.
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
-
           <div className="sm:col-span-9">
             <label
               htmlFor="entry-description"
@@ -656,17 +462,11 @@ export function AddEntryView({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={
-                savingsKind === 'deposit'
-                  ? 'e.g., Daily set-aside for Emergency Fund'
-                  : isSavingsWithdrawal
-                    ? savingsDestination === 'spend_from_savings'
-                      ? 'e.g., Bought chest freezer from savings'
-                      : 'e.g., Restock draw returned to store cash'
-                    : flow === 'income'
-                      ? 'e.g., Afternoon cooked food sales'
-                      : isLoanPayment
-                        ? 'e.g., Weekly installment payment'
-                        : 'e.g., Cooking oil & rice sacks'
+                flow === 'income'
+                  ? 'e.g., Afternoon cooked food sales'
+                  : isLoanPayment
+                    ? 'e.g., Weekly installment payment'
+                    : 'e.g., Cooking oil & rice sacks'
               }
               className={inputClassName}
             />
@@ -697,24 +497,6 @@ export function AddEntryView({
               className="font-semibold text-teal-800 hover:underline dark:text-emerald-400 whitespace-nowrap"
             >
               Go to My Loans
-            </button>
-          </div>
-        )}
-
-        {isSavingsTransfer && savingsGoals.length === 0 && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
-            <span className="flex items-center gap-2">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
-              <span>
-                No active savings goals yet. Create a savings goal first instead of saving an unlinked transfer.
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={onGoToSavings}
-              className="font-semibold text-teal-800 hover:underline dark:text-emerald-400 whitespace-nowrap"
-            >
-              Go to Savings
             </button>
           </div>
         )}

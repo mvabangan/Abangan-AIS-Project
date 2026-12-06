@@ -825,8 +825,87 @@ export function syncSavingsGoalsWithEntries(
   });
 }
 
+export function isSavingsGoalClosed(goal: Pick<SavingsGoal, 'status'>): boolean {
+  return goal.status === 'closed';
+}
+
+export function getActiveSavingsGoals(goals: SavingsGoal[]): SavingsGoal[] {
+  return goals.filter((goal) => !isSavingsGoalClosed(goal));
+}
+
+export function getClosedSavingsGoals(goals: SavingsGoal[]): SavingsGoal[] {
+  return goals.filter((goal) => isSavingsGoalClosed(goal));
+}
+
+export function canCloseSavingsGoal(
+  goal: Pick<SavingsGoal, 'targetAmount' | 'currentAmount' | 'status'>,
+): boolean {
+  if (isSavingsGoalClosed(goal)) return false;
+  const target = round2(Math.max(0, Number(goal.targetAmount) || 0));
+  const saved = round2(Math.max(0, Number(goal.currentAmount) || 0));
+  return target > 0 && saved >= target;
+}
+
+export interface GoalBalancePreview {
+  mode: 'deposit' | 'withdraw';
+  transferAmount: number;
+  moneyLeftOverBefore: number;
+  moneyLeftOverAfter: number;
+  goalSavedBefore: number;
+  goalSavedAfter: number;
+  goalTarget: number;
+  goalPercentAfter: number;
+  exceedsAvailable: boolean;
+}
+
+export function buildGoalBalancePreview(params: {
+  mode: 'deposit' | 'withdraw';
+  amount: number;
+  availableMoneyLeftOver: number;
+  currentGoalSaved: number;
+  goalTarget: number;
+}): GoalBalancePreview {
+  const safeAmount =
+    Number.isFinite(params.amount) && params.amount > 0 ? round2(params.amount) : 0;
+  const moneyBefore = round2(params.availableMoneyLeftOver);
+  const savedBefore = round2(Math.max(0, params.currentGoalSaved));
+  const target = round2(Math.max(0, params.goalTarget));
+
+  const moneyAfter =
+    params.mode === 'deposit'
+      ? round2(moneyBefore - safeAmount)
+      : round2(moneyBefore + safeAmount);
+
+  const savedAfter =
+    params.mode === 'deposit'
+      ? round2(savedBefore + safeAmount)
+      : round2(Math.max(0, savedBefore - safeAmount));
+
+  const goalPercentAfter =
+    target > 0 ? Math.min(100, Math.round((savedAfter / target) * 100)) : 0;
+
+  const exceedsAvailable =
+    safeAmount > 0 &&
+    (params.mode === 'deposit'
+      ? moneyBefore <= 0 || safeAmount > moneyBefore
+      : savedBefore <= 0 || safeAmount > savedBefore);
+
+  return {
+    mode: params.mode,
+    transferAmount: safeAmount,
+    moneyLeftOverBefore: moneyBefore,
+    moneyLeftOverAfter: moneyAfter,
+    goalSavedBefore: savedBefore,
+    goalSavedAfter: savedAfter,
+    goalTarget: target,
+    goalPercentAfter,
+    exceedsAvailable,
+  };
+}
+
 export interface SavingsSummary {
   goalCount: number;
+  closedCount: number;
   maxGoals: number;
   totalSaved: number;
   totalTarget: number;
@@ -834,18 +913,21 @@ export interface SavingsSummary {
 }
 
 export function getSavingsSummary(goals: SavingsGoal[]): SavingsSummary {
+  const activeGoals = getActiveSavingsGoals(goals);
+  const closedCount = goals.length - activeGoals.length;
   const totalSaved = round2(
-    goals.reduce((sum, g) => sum + Math.max(0, Number(g.currentAmount) || 0), 0),
+    activeGoals.reduce((sum, g) => sum + Math.max(0, Number(g.currentAmount) || 0), 0),
   );
   const totalTarget = round2(
-    goals.reduce((sum, g) => sum + Math.max(0, Number(g.targetAmount) || 0), 0),
+    activeGoals.reduce((sum, g) => sum + Math.max(0, Number(g.targetAmount) || 0), 0),
   );
   const percentComplete =
     totalTarget > 0
       ? Math.min(100, Math.round((totalSaved / totalTarget) * 100))
       : 0;
   return {
-    goalCount: goals.length,
+    goalCount: activeGoals.length,
+    closedCount,
     maxGoals: MAX_SAVINGS_GOALS,
     totalSaved,
     totalTarget,
@@ -1642,76 +1724,46 @@ export function parseChatTransaction(
 
   if (words.length === 0) return null;
 
-  const mentionsSavingsWord = rawLowerWords.some(
-    (w) => w === 'saving' || w === 'savings' || w === 'goal',
-  );
-  const mentionsSpendWord = rawLowerWords.some(
-    (w) =>
-      w === 'spend' ||
-      w === 'spent' ||
-      w === 'purchase' ||
-      w === 'buy' ||
-      w === 'bought' ||
-      w === 'use' ||
-      w === 'using',
-  );
-  const isExplicitSavingsSpend = mentionsSavingsWord && mentionsSpendWord;
+  // 1. Direct match against category labels scored by specificity
+  const scoredDirect = categories
+    .map((cat) => {
+      const labelTokens = cat.label
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+      const score = words.reduce((acc, word) => {
+        const hit = labelTokens.some(
+          (token) =>
+            token === word ||
+            (word.length >= 3 && token.includes(word)) ||
+            (token.length >= 3 && word.includes(token)),
+        );
+        return hit ? acc + 1 : acc;
+      }, 0);
+      return { cat, score };
+    })
+    .filter((item) => item.score > 0);
 
-  let matchedCategories: CategoryDefinition[] = [];
-  let suggestedSavingsDestination: SavingsWithdrawalDestination | undefined;
+  const maxDirectScore = scoredDirect.reduce((m, item) => Math.max(m, item.score), 0);
+  const directMatches =
+    maxDirectScore > 0
+      ? scoredDirect.filter((item) => item.score === maxDirectScore).map((item) => item.cat)
+      : [];
 
-  if (isExplicitSavingsSpend) {
-    const withdrawalCat = categories.find(
-      (cat) => cat.id === 'savings_withdrawal' || cat.costBucket === 'savings_withdrawal',
-    );
-    if (withdrawalCat) {
-      matchedCategories = [withdrawalCat];
-      suggestedSavingsDestination = 'spend_from_savings';
-    }
-  }
-
+  // 2. Alias keyword match if no direct label match
+  let matchedCategories = directMatches;
   if (matchedCategories.length === 0) {
-    // 1. Direct match against category labels scored by specificity
-    const scoredDirect = categories
-      .map((cat) => {
-        const labelTokens = cat.label
-          .toLowerCase()
-          .split(/[^a-z0-9]+/)
-          .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
-        const score = words.reduce((acc, word) => {
-          const hit = labelTokens.some(
-            (token) =>
-              token === word ||
-              (word.length >= 3 && token.includes(word)) ||
-              (token.length >= 3 && word.includes(token)),
-          );
-          return hit ? acc + 1 : acc;
-        }, 0);
-        return { cat, score };
-      })
-      .filter((item) => item.score > 0);
-
-    const maxDirectScore = scoredDirect.reduce((m, item) => Math.max(m, item.score), 0);
-    const directMatches =
-      maxDirectScore > 0
-        ? scoredDirect.filter((item) => item.score === maxDirectScore).map((item) => item.cat)
-        : [];
-
-    // 2. Alias keyword match if no direct label match
-    matchedCategories = directMatches;
-    if (matchedCategories.length === 0) {
-      const aliasMatchedIds = new Set<string>();
-      for (const [bucketId, aliases] of Object.entries(CATEGORY_ALIAS_KEYWORDS)) {
-        if (words.some((w) => aliases.includes(w))) {
-          for (const cat of categories) {
-            if (cat.id === bucketId || cat.costBucket === bucketId) {
-              aliasMatchedIds.add(cat.id);
-            }
+    const aliasMatchedIds = new Set<string>();
+    for (const [bucketId, aliases] of Object.entries(CATEGORY_ALIAS_KEYWORDS)) {
+      if (words.some((w) => aliases.includes(w))) {
+        for (const cat of categories) {
+          if (cat.id === bucketId || cat.costBucket === bucketId) {
+            aliasMatchedIds.add(cat.id);
           }
         }
       }
-      matchedCategories = categories.filter((cat) => aliasMatchedIds.has(cat.id));
     }
+    matchedCategories = categories.filter((cat) => aliasMatchedIds.has(cat.id));
   }
 
   // Build clean human description
@@ -1728,7 +1780,6 @@ export function parseChatTransaction(
     description: displayDesc,
     keywordText: words.join(' '),
     matchedCategories,
-    ...(suggestedSavingsDestination ? { suggestedSavingsDestination } : {}),
   };
 }
 
@@ -1844,36 +1895,23 @@ export function validateTransactionLinks(params: {
 
   const savingsKind = isSavingsCategory(params.categoryId, categories);
   if (savingsKind !== null) {
-    if (params.savingsGoals.length === 0) {
+    const activeGoals = getActiveSavingsGoals(params.savingsGoals);
+    if (activeGoals.length === 0) {
       return {
         valid: false,
         missingTarget: 'savings_goal',
         error:
-          'No active savings goals yet. Please create a savings goal in Savings first.',
+          'No active savings goals yet. Please create an active savings goal in Savings first.',
       };
     }
     const matchedGoal = params.selectedSavingsGoalId
-      ? params.savingsGoals.find((goal) => goal.id === params.selectedSavingsGoalId)
+      ? activeGoals.find((goal) => goal.id === params.selectedSavingsGoalId)
       : undefined;
     if (!matchedGoal) {
       return {
         valid: false,
         missingTarget: 'savings_goal',
-        error: 'Please choose which savings goal this transfer is for.',
-      };
-    }
-
-    if (
-      params.requireWithdrawalDestination &&
-      savingsKind === 'withdrawal' &&
-      params.savingsDestination !== 'return_to_cash' &&
-      params.savingsDestination !== 'spend_from_savings'
-    ) {
-      return {
-        valid: false,
-        missingTarget: 'savings_destination',
-        error:
-          'Please choose where the withdrawn savings money goes: return to Money Left Over or spend directly from savings.',
+        error: 'Please choose which active savings goal this transfer is for.',
       };
     }
 

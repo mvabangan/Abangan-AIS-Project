@@ -33,6 +33,7 @@ import {
   DEFAULT_CATEGORIES,
   MAX_SAVINGS_GOALS,
   calculateLedgerSummary,
+  canCloseSavingsGoal,
   canDeleteCategory,
   canDeleteSavingsGoal,
   extractExplicitDateFromText,
@@ -40,6 +41,7 @@ import {
   formatCalendarDate,
   formatCurrency,
   formatFriendlyAdvisorError,
+  getActiveSavingsGoals,
   getCategoryMeta,
   getLinkedNetForSavingsGoal,
   getPeriodDateRange,
@@ -167,7 +169,6 @@ function loadInitialWorkspace(): PersistedWorkspace {
       : fallback.savingsGoals;
     const normalizedGoals: SavingsGoal[] = rawGoals
       .filter((g): g is SavingsGoal => Boolean(g && typeof g === 'object' && g.id && g.name))
-      .slice(0, MAX_SAVINGS_GOALS)
       .map((goal) => {
         const current = Math.max(0, Number(goal.currentAmount) || 0);
         const linkedNet = getLinkedNetForSavingsGoal(
@@ -189,6 +190,10 @@ function loadInitialWorkspace(): PersistedWorkspace {
             typeof goal.targetDate === 'string' && goal.targetDate.trim()
               ? goal.targetDate.trim()
               : undefined,
+          ...(goal.status === 'closed' ? { status: 'closed' as const } : {}),
+          ...(typeof goal.closedAt === 'string' && goal.closedAt.trim()
+            ? { closedAt: goal.closedAt.trim() }
+            : {}),
         };
       });
 
@@ -744,10 +749,10 @@ export default function App() {
     currentAmount: number;
     targetDate?: string;
   }): { ok: boolean; error?: string } => {
-    if (workspace.savingsGoals.length >= MAX_SAVINGS_GOALS) {
+    if (getActiveSavingsGoals(workspace.savingsGoals).length >= MAX_SAVINGS_GOALS) {
       return {
         ok: false,
-        error: `You can track up to ${MAX_SAVINGS_GOALS} savings goals at a time.`,
+        error: `You can track up to ${MAX_SAVINGS_GOALS} active savings goals at a time.`,
       };
     }
     const trimmedName = goal.name.trim();
@@ -818,6 +823,65 @@ export default function App() {
       };
     });
     return { ok: true };
+  };
+
+  const handleCloseSavingsGoal = (
+    goalId: string,
+  ): { ok: boolean; message?: string; error?: string } => {
+    const targetGoal = workspace.savingsGoals.find((goal) => goal.id === goalId);
+    if (!targetGoal) {
+      return { ok: false, error: 'Savings goal not found.' };
+    }
+    if (!canCloseSavingsGoal(targetGoal)) {
+      return {
+        ok: false,
+        error: 'Reach your target amount first before closing this goal.',
+      };
+    }
+
+    const savedAmount = round2(Math.max(0, Number(targetGoal.currentAmount) || 0));
+    const closeDate = getTodayIsoDate();
+
+    setWorkspace((prev) => {
+      const currentTarget = prev.savingsGoals.find((goal) => goal.id === goalId);
+      if (!currentTarget || !canCloseSavingsGoal(currentTarget)) return prev;
+
+      const returnAmount = round2(Math.max(0, Number(currentTarget.currentAmount) || 0));
+      const closureEntry: BudgetEntry | null =
+        returnAmount > 0
+          ? {
+              id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              dateLabel: closeDate,
+              category: 'savings_withdrawal',
+              description: `Closed goal "${currentTarget.name}" (returned to Money Left Over)`,
+              amount: returnAmount,
+              savingsGoalId: currentTarget.id,
+              savingsDestination: 'return_to_cash',
+            }
+          : null;
+
+      const nextEntries = closureEntry ? [closureEntry, ...prev.entries] : prev.entries;
+      const nextGoals: SavingsGoal[] = prev.savingsGoals.map((goal) =>
+        goal.id === goalId
+          ? { ...goal, status: 'closed' as const, closedAt: closeDate }
+          : goal,
+      );
+
+      return {
+        ...prev,
+        entries: nextEntries,
+        savingsGoals: syncSavingsGoalsWithEntries(
+          nextGoals,
+          nextEntries,
+          prev.categories,
+        ),
+      };
+    });
+
+    return {
+      ok: true,
+      message: `Closed "${targetGoal.name}" and returned ${formatCurrency(savedAmount, workspace.currency)} to Money Left Over.`,
+    };
   };
 
   const handleResetAccount = () => {
@@ -1034,7 +1098,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         entryCount={workspace.entries.length}
         loanCount={workspace.loans.length}
-        savingsCount={workspace.savingsGoals.length}
+        savingsCount={getActiveSavingsGoals(workspace.savingsGoals).length}
         showPetOnBrandLogo={workspace.showPetOnBrandLogo}
         equippedAccessoryId={workspace.equippedAccessoryId}
         equippedBackdropId={workspace.equippedBackdropId}
@@ -1164,7 +1228,6 @@ export default function App() {
               onDeleteCategory={handleDeleteCategory}
               onGoToDashboard={() => setActiveTab('dashboard')}
               onGoToLoans={() => setActiveTab('loans')}
-              onGoToSavings={() => setActiveTab('savings')}
             />
           )}
 
@@ -1191,10 +1254,14 @@ export default function App() {
               savingsGoals={workspace.savingsGoals}
               entries={workspace.entries}
               categories={workspace.categories}
+              loans={workspace.loans}
               onAddGoal={handleAddSavingsGoal}
               onUpdateGoal={handleUpdateSavingsGoal}
               onDeleteGoal={handleRequestDeleteSavingsGoal}
-              onGoToAddEntry={() => setActiveTab('add_entry')}
+              onCloseGoal={handleCloseSavingsGoal}
+              onAddEntry={handleAddEntry}
+              onUpdateEntry={handleUpdateEntry}
+              onDeleteEntry={handleRequestDeleteEntry}
             />
           )}
 

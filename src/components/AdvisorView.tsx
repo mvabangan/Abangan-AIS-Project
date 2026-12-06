@@ -14,10 +14,10 @@ import type {
   CurrencyCode,
   LoanObligation,
   SavingsGoal,
-  SavingsWithdrawalDestination,
 } from '../types/advisor.ts';
 import {
   formatCurrency,
+  getActiveSavingsGoals,
   getTodayIsoDate,
   hasPendingChatTransaction,
   isSavingsCategory,
@@ -67,10 +67,11 @@ function resolveDefaultSavingsGoalId(
   savingsGoals: SavingsGoal[],
   categories: CategoryDefinition[],
 ): string {
+  const activeGoals = getActiveSavingsGoals(savingsGoals);
   if (!cat || isSavingsCategory(cat.id, categories) === null) return '';
-  if (savingsGoals.length === 1) return savingsGoals[0].id;
+  if (activeGoals.length === 1) return activeGoals[0].id;
   const lower = rawText.toLowerCase();
-  const matched = savingsGoals.filter((goal) =>
+  const matched = activeGoals.filter((goal) =>
     goal.name
       .toLowerCase()
       .split(/\s+/)
@@ -244,19 +245,6 @@ export function AdvisorView({
       prev.map((item) =>
         item.id === itemId && item.tx
           ? { ...item, tx: { ...item.tx, selectedSavingsGoalId: goalId } }
-          : item,
-      ),
-    );
-  };
-
-  const handleChangeSavingsDestination = (
-    itemId: string,
-    destination: SavingsWithdrawalDestination,
-  ) => {
-    setChatItems((prev) =>
-      prev.map((item) =>
-        item.id === itemId && item.tx
-          ? { ...item, tx: { ...item.tx, savingsDestination: destination } }
           : item,
       ),
     );
@@ -485,9 +473,6 @@ export function AdvisorView({
                     onChangeLoanId={(loanId) => handleChangeLoanId(item.id, loanId)}
                     onChangeSavingsGoalId={(goalId) =>
                       handleChangeSavingsGoalId(item.id, goalId)
-                    }
-                    onChangeSavingsDestination={(dest) =>
-                      handleChangeSavingsDestination(item.id, dest)
                     }
                     onConfirm={() => handleConfirmTx(item.id)}
                     onCancel={() => handleCancelTx(item.id)}

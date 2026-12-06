@@ -7,10 +7,10 @@ import type {
   CurrencyCode,
   LoanObligation,
   SavingsGoal,
-  SavingsWithdrawalDestination,
 } from '../types/advisor.ts';
 import {
   formatCurrency,
+  getActiveSavingsGoals,
   getTodayIsoDate,
   hasPendingChatTransaction,
   isGeneralCapabilityQuestion,
@@ -62,10 +62,11 @@ function resolveDefaultSavingsGoalId(
   savingsGoals: SavingsGoal[],
   categories: CategoryDefinition[],
 ): string {
+  const activeGoals = getActiveSavingsGoals(savingsGoals);
   if (!cat || isSavingsCategory(cat.id, categories) === null) return '';
-  if (savingsGoals.length === 1) return savingsGoals[0].id;
+  if (activeGoals.length === 1) return activeGoals[0].id;
   const lower = rawText.toLowerCase();
-  const matched = savingsGoals.filter((goal) =>
+  const matched = activeGoals.filter((goal) =>
     goal.name
       .toLowerCase()
       .split(/\s+/)
@@ -226,19 +227,6 @@ export function ZardChatWidget({
       prev.map((t) =>
         t.id === turnId && t.tx
           ? { ...t, tx: { ...t.tx, selectedSavingsGoalId: goalId } }
-          : t,
-      ),
-    );
-  };
-
-  const handleChangeSavingsDestination = (
-    turnId: string,
-    destination: SavingsWithdrawalDestination,
-  ) => {
-    setTurns((prev) =>
-      prev.map((t) =>
-        t.id === turnId && t.tx
-          ? { ...t, tx: { ...t.tx, savingsDestination: destination } }
           : t,
       ),
     );
@@ -428,9 +416,6 @@ export function ZardChatWidget({
                       onChangeLoanId={(loanId) => handleChangeLoanId(turn.id, loanId)}
                       onChangeSavingsGoalId={(goalId) =>
                         handleChangeSavingsGoalId(turn.id, goalId)
-                      }
-                      onChangeSavingsDestination={(dest) =>
-                        handleChangeSavingsDestination(turn.id, dest)
                       }
                       onConfirm={() => handleConfirmTx(turn.id)}
                       onCancel={() => handleCancelTx(turn.id)}

@@ -10,9 +10,12 @@ import type {
 } from '../types/advisor.ts';
 import {
   DEFAULT_CATEGORIES,
+  buildGoalBalancePreview,
   formatCalendarDate,
   formatCurrency,
+  getActiveSavingsGoals,
   getAvailableMoneyLeftOverForDeposit,
+  getAvailableSavingsBalanceForGoal,
   isSavingsCategory,
   validateTransactionLinks,
   type ParsedChatTransaction,
@@ -39,7 +42,6 @@ interface ChatTransactionCardProps {
   onSelectCategory: (cat: CategoryDefinition) => void;
   onChangeLoanId: (loanId: string) => void;
   onChangeSavingsGoalId: (goalId: string) => void;
-  onChangeSavingsDestination?: (dest: SavingsWithdrawalDestination) => void;
   onConfirm: () => void;
   onCancel: () => void;
   onAskAsQuestion?: () => void;
@@ -56,13 +58,13 @@ export function ChatTransactionCard({
   onSelectCategory,
   onChangeLoanId,
   onChangeSavingsGoalId,
-  onChangeSavingsDestination,
   onConfirm,
   onCancel,
   onAskAsQuestion,
 }: ChatTransactionCardProps) {
   const [linkError, setLinkError] = useState<string | null>(null);
   const activeLoans = loans.filter((l) => (Number(l.remainingBalance) || 0) > 0);
+  const activeGoals = getActiveSavingsGoals(savingsGoals);
 
   if (tx.status === 'saved') {
     return (
@@ -145,38 +147,50 @@ export function ChatTransactionCard({
   const savingsKind = isSavingsCategory(chosen.id, categories);
   const isSavingsTransfer = savingsKind !== null;
   const isSavingsWithdrawal = savingsKind === 'withdrawal';
-  const isSpendFromSavings =
-    isSavingsWithdrawal && tx.savingsDestination === 'spend_from_savings';
-  const isIncome = isSpendFromSavings ? false : chosen.flow === 'income';
+  const isIncome = chosen.flow === 'income';
   const isLoanPayment = chosen.id === 'loan_payment' || chosen.costBucket === 'loan_payment';
 
   const missingActiveLoan = isLoanPayment && activeLoans.length === 0;
-  const missingSavingsGoal = isSavingsTransfer && savingsGoals.length === 0;
+  const missingSavingsGoal = isSavingsTransfer && activeGoals.length === 0;
   const isBlockedMissingTarget = missingActiveLoan || missingSavingsGoal;
 
-  const availableMoneyLeftOver =
-    savingsKind === 'deposit'
-      ? getAvailableMoneyLeftOverForDeposit(
-          entries,
-          loans,
-          categories,
-          tx.parsed.dateIso,
-        )
-      : 0;
+  const availableMoneyLeftOver = isSavingsTransfer
+    ? getAvailableMoneyLeftOverForDeposit(
+        entries,
+        loans,
+        categories,
+        tx.parsed.dateIso,
+      )
+    : 0;
+
+  const selectedGoal = tx.selectedSavingsGoalId
+    ? activeGoals.find((goal) => goal.id === tx.selectedSavingsGoalId)
+    : undefined;
+  const selectedGoalSaved = selectedGoal
+    ? getAvailableSavingsBalanceForGoal(selectedGoal, entries, categories)
+    : 0;
+
+  const balancePreview = isSavingsTransfer
+    ? buildGoalBalancePreview({
+        mode: isSavingsWithdrawal ? 'withdraw' : 'deposit',
+        amount: tx.parsed.amount,
+        availableMoneyLeftOver,
+        currentGoalSaved: selectedGoalSaved,
+        goalTarget: selectedGoal?.targetAmount ?? 0,
+      })
+    : null;
 
   const handleConfirmClick = () => {
     const validation = validateTransactionLinks({
       categoryId: chosen.id,
       categories,
       loans,
-      savingsGoals,
+      savingsGoals: activeGoals,
       selectedLoanId: tx.selectedLoanId,
       selectedSavingsGoalId: tx.selectedSavingsGoalId,
       amount: tx.parsed.amount,
       entries,
       entryDate: tx.parsed.dateIso,
-      savingsDestination: isSavingsWithdrawal ? tx.savingsDestination ?? '' : undefined,
-      requireWithdrawalDestination: isSavingsWithdrawal,
       currency,
     });
     if (!validation.valid) {
@@ -201,14 +215,12 @@ export function ChatTransactionCard({
         </span>
         <span
           className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
-            isSpendFromSavings
-              ? 'border-teal-200 bg-teal-50 text-teal-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
-              : isIncome
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
-                : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
+            isIncome
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+              : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
           }`}
         >
-          {isSpendFromSavings ? 'Paid from Savings' : isIncome ? 'Money In' : 'Money Out'}
+          {isIncome ? 'Money In' : 'Money Out'}
         </span>
       </div>
 
@@ -220,21 +232,19 @@ export function ChatTransactionCard({
         <div>
           <dt className="text-[11px] text-slate-500 dark:text-slate-400">Category</dt>
           <dd className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
-            {isSpendFromSavings ? 'Savings Purchase' : chosen.label}
+            {chosen.label}
           </dd>
         </div>
         <div>
           <dt className="text-[11px] text-slate-500 dark:text-slate-400">Amount</dt>
           <dd
             className={`mt-0.5 font-mono font-semibold tabular-nums ${
-              isSpendFromSavings
-                ? 'text-teal-700 dark:text-emerald-300'
-                : isIncome
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-slate-900 dark:text-slate-100'
+              isIncome
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-slate-900 dark:text-slate-100'
             }`}
           >
-            {isSpendFromSavings ? '' : isIncome ? '+' : '-'}
+            {isIncome ? '+' : '-'}
             {formatCurrency(tx.parsed.amount, currency)}
           </dd>
         </div>
@@ -297,12 +307,12 @@ export function ChatTransactionCard({
             >
               Which Savings Goal?
             </label>
-            {savingsGoals.length === 0 ? (
+            {activeGoals.length === 0 ? (
               <p
                 role="alert"
                 className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
               >
-                No active savings goals yet. Please create a savings goal first instead of saving an unlinked transaction, or cancel.
+                No active savings goals yet. Please create an active savings goal first instead of saving an unlinked transaction, or cancel.
               </p>
             ) : (
               <>
@@ -316,67 +326,57 @@ export function ChatTransactionCard({
                   className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-none dark:border-[#243833] dark:bg-[#0b1110] dark:text-slate-100"
                 >
                   <option value="">Select a savings goal...</option>
-                  {savingsGoals.map((goal) => (
+                  {activeGoals.map((goal) => (
                     <option key={goal.id} value={goal.id}>
                       {goal.name} ({formatCurrency(goal.currentAmount, currency)} /{' '}
                       {formatCurrency(goal.targetAmount, currency)})
                     </option>
                   ))}
                 </select>
-                {savingsKind === 'deposit' && (
-                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    Available Money Left Over: {formatCurrency(Math.max(0, availableMoneyLeftOver), currency)}
-                  </p>
+                {balancePreview && (
+                  <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-[11px] space-y-1 dark:border-[#243833] dark:bg-[#0d1412]">
+                    <p className="text-slate-600 dark:text-slate-300">
+                      {isSavingsWithdrawal
+                        ? 'Returns withdrawn funds back into Money Left Over.'
+                        : 'Moves cash from Money Left Over into this savings goal.'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Money Left Over:
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          !isSavingsWithdrawal && balancePreview.exceedsAvailable
+                            ? 'text-red-700 dark:text-red-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {formatCurrency(balancePreview.moneyLeftOverBefore, currency)} →{' '}
+                        {formatCurrency(balancePreview.moneyLeftOverAfter, currency)}
+                      </span>
+                    </div>
+                    {selectedGoal && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                        <span className="text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                          {selectedGoal.name}:
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            isSavingsWithdrawal && balancePreview.exceedsAvailable
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-teal-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {formatCurrency(balancePreview.goalSavedBefore, currency)} →{' '}
+                          {formatCurrency(balancePreview.goalSavedAfter, currency)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 )}
               </>
             )}
           </div>
-
-          {isSavingsWithdrawal && savingsGoals.length > 0 && (
-            <div className="space-y-1.5 rounded-md border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#243833] dark:bg-[#0d1412]">
-              <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
-                Where is this withdrawn savings money going?
-              </p>
-              <div className="grid grid-cols-1 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeSavingsDestination?.('return_to_cash');
-                    if (linkError) setLinkError(null);
-                  }}
-                  aria-pressed={tx.savingsDestination === 'return_to_cash'}
-                  className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
-                    tx.savingsDestination === 'return_to_cash'
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold">Return to Money Left Over</span>
-                  <span className="block opacity-80">
-                    Adds +{formatCurrency(tx.parsed.amount, currency)} back to Money Left Over
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeSavingsDestination?.('spend_from_savings');
-                    if (linkError) setLinkError(null);
-                  }}
-                  aria-pressed={tx.savingsDestination === 'spend_from_savings'}
-                  className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
-                    tx.savingsDestination === 'spend_from_savings'
-                      ? 'border-teal-700 bg-teal-50 text-teal-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#243833] dark:bg-[#111a18] dark:text-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold">Spend / Purchase Using Savings</span>
-                  <span className="block opacity-80">
-                    Pays from savings only (no change to Money Left Over)
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -421,19 +421,18 @@ export function buildChatSavedEntry(
   if (!chosen) return null;
   const savingsKind = isSavingsCategory(chosen.id, categories);
   const isSavingsWithdrawal = savingsKind === 'withdrawal';
+  const activeGoals = getActiveSavingsGoals(savingsGoals);
 
   const validation = validateTransactionLinks({
     categoryId: chosen.id,
     categories,
     loans,
-    savingsGoals,
+    savingsGoals: activeGoals,
     selectedLoanId: tx.selectedLoanId,
     selectedSavingsGoalId: tx.selectedSavingsGoalId,
     amount: tx.parsed.amount,
     entries,
     entryDate: tx.parsed.dateIso,
-    savingsDestination: isSavingsWithdrawal ? tx.savingsDestination ?? '' : undefined,
-    requireWithdrawalDestination: isSavingsWithdrawal,
     currency,
   });
   if (!validation.valid) return null;
@@ -447,24 +446,18 @@ export function buildChatSavedEntry(
       : undefined;
   const linkedGoal =
     isSavings && tx.selectedSavingsGoalId
-      ? savingsGoals.find((g) => g.id === tx.selectedSavingsGoalId)
+      ? activeGoals.find((g) => g.id === tx.selectedSavingsGoalId)
       : undefined;
 
-  const isSpendFromSavings =
-    isSavingsWithdrawal && tx.savingsDestination === 'spend_from_savings';
-  const finalCategory = isSpendFromSavings ? 'savings_spend' : chosen.id;
-
-  const sign = isSpendFromSavings ? '' : chosen.flow === 'income' ? '+' : '-';
+  const sign = chosen.flow === 'income' ? '+' : '-';
   const entry: Omit<BudgetEntry, 'id'> = {
     dateLabel: tx.parsed.dateIso,
-    category: finalCategory,
+    category: chosen.id,
     description: tx.parsed.description,
     amount: tx.parsed.amount,
     ...(linkedLoan ? { loanId: linkedLoan.id, loanName: linkedLoan.lenderName } : {}),
     ...(linkedGoal ? { savingsGoalId: linkedGoal.id } : {}),
-    ...(isSavingsWithdrawal && tx.savingsDestination
-      ? { savingsDestination: tx.savingsDestination }
-      : {}),
+    ...(isSavingsWithdrawal ? { savingsDestination: 'return_to_cash' as const } : {}),
   };
 
   const targetNote = linkedLoan
@@ -472,7 +465,6 @@ export function buildChatSavedEntry(
     : linkedGoal
       ? ` (${linkedGoal.name})`
       : '';
-  const displayLabel = isSpendFromSavings ? 'Savings Purchase' : chosen.label;
-  const confirmationText = `Saved ${sign}${formatCurrency(tx.parsed.amount, currency)} under ${displayLabel}${targetNote} for ${formatCalendarDate(tx.parsed.dateIso)}.`;
+  const confirmationText = `Saved ${sign}${formatCurrency(tx.parsed.amount, currency)} under ${chosen.label}${targetNote} for ${formatCalendarDate(tx.parsed.dateIso)}.`;
   return { entry, confirmationText };
 }

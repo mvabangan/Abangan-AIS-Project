@@ -54,6 +54,8 @@ export interface SavingsGoal {
   initialAmount?: number;
   currentAmount: number;
   targetDate?: string;
+  status?: 'active' | 'closed';
+  closedAt?: string;
 }
 
 export interface LoanObligation {

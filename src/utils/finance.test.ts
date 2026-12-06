@@ -4,10 +4,12 @@ import {
   DEFAULT_CATEGORIES,
   MAX_SAVINGS_GOALS,
   addMonthsToIsoDate,
+  buildGoalBalancePreview,
   buildLoanSchedule,
   buildMoneyBreakdownSlices,
   buildSummarySparklines,
   calculateLedgerSummary,
+  canCloseSavingsGoal,
   canDeleteCategory,
   canDeleteSavingsGoal,
   expandReminderOccurrences,
@@ -17,6 +19,8 @@ import {
   formatCurrency,
   formatFriendlyAdvisorError,
   formatRecurrenceLabel,
+  getActiveSavingsGoals,
+  getClosedSavingsGoals,
   getConciseReminderBadge,
   getDayBreakdown,
   getDaysUntilDue,
@@ -858,7 +862,7 @@ test('calculateLedgerSummary, sparklines, breakdown slices, day breakdown, and g
   );
 });
 
-test('parseChatTransaction handles savings deposit, savings withdrawal, Option B savings spend, and does not misclassify regular spend', () => {
+test('parseChatTransaction handles savings deposit, savings withdrawal without two-option destination, and does not misclassify regular spend', () => {
   const deposit = parseChatTransaction('500 savings deposit', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(deposit);
   assert.equal(deposit.amount, 500);
@@ -875,8 +879,11 @@ test('parseChatTransaction handles savings deposit, savings withdrawal, Option B
 
   const spendFromSavings = parseChatTransaction('500 spend savings for shelf', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(spendFromSavings);
-  assert.deepEqual(spendFromSavings.matchedCategories.map((c) => c.id), ['savings_withdrawal']);
-  assert.equal(spendFromSavings.suggestedSavingsDestination, 'spend_from_savings');
+  assert.deepEqual(
+    spendFromSavings.matchedCategories.map((c) => c.id),
+    ['household', 'savings_deposit', 'savings_withdrawal'],
+  );
+  assert.equal(spendFromSavings.suggestedSavingsDestination, undefined);
 
   const suppliesSpend = parseChatTransaction('500 spent on rice supplies', DEFAULT_CATEGORIES, '2026-11-28');
   assert.ok(suppliesSpend);
@@ -899,7 +906,7 @@ test('parseChatTransaction handles savings deposit, savings withdrawal, Option B
   );
 });
 
-test('validateTransactionLinks enforces loan checks, goal checks, withdrawal destination, goal balance cap, and Money Left Over deposit cap', () => {
+test('validateTransactionLinks enforces loan checks, active goal checks, goal balance cap, and Money Left Over deposit cap', () => {
   const paidOffLoan: LoanObligation = {
     id: 'l-paid',
     lenderName: 'Paid MFI',
@@ -921,6 +928,14 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
     name: 'Emergency Fund',
     targetAmount: 10000,
     currentAmount: 1000,
+  };
+  const closedGoal: SavingsGoal = {
+    id: 'g-closed',
+    name: 'Completed Freezer',
+    targetAmount: 5000,
+    currentAmount: 0,
+    status: 'closed',
+    closedAt: '2026-11-28',
   };
   const entriesWithCash: BudgetEntry[] = [
     { id: 'e-sale', dateLabel: '2026-11-28', category: 'income', description: 'Sales', amount: 2500 },
@@ -956,11 +971,12 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
     true,
   );
 
-  // No savings goals blocks both savings_deposit and savings_withdrawal
+  // No active savings goals blocks both savings_deposit and savings_withdrawal
   const noGoalDeposit = validateTransactionLinks({
     categoryId: 'savings_deposit',
     loans: [activeLoan],
-    savingsGoals: [],
+    savingsGoals: [closedGoal],
+    selectedSavingsGoalId: 'g-closed',
   });
   assert.equal(noGoalDeposit.valid, false);
   assert.equal(noGoalDeposit.missingTarget, 'savings_goal');
@@ -972,6 +988,18 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
   });
   assert.equal(noGoalWithdraw.valid, false);
   assert.equal(noGoalWithdraw.missingTarget, 'savings_goal');
+
+  // Closed goal cannot accept transfers even when active goals exist
+  const closedGoalTransfer = validateTransactionLinks({
+    categoryId: 'savings_deposit',
+    loans: [],
+    savingsGoals: [goal, closedGoal],
+    selectedSavingsGoalId: 'g-closed',
+    amount: 200,
+    entries: entriesWithCash,
+  });
+  assert.equal(closedGoalTransfer.valid, false);
+  assert.equal(closedGoalTransfer.missingTarget, 'savings_goal');
 
   // Deposit exceeding Money Left Over (2000) is blocked
   const overDeposit = validateTransactionLinks({
@@ -1002,18 +1030,6 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
     true,
   );
 
-  // Withdrawal requires Option A or B destination when requireWithdrawalDestination is true
-  const missingDest = validateTransactionLinks({
-    categoryId: 'savings_withdrawal',
-    loans: [],
-    savingsGoals: [goal],
-    selectedSavingsGoalId: 'g-1',
-    amount: 500,
-    requireWithdrawalDestination: true,
-  });
-  assert.equal(missingDest.valid, false);
-  assert.equal(missingDest.missingTarget, 'savings_destination');
-
   // Withdrawal exceeding goal saved balance (1000) is blocked
   const overWithdraw = validateTransactionLinks({
     categoryId: 'savings_withdrawal',
@@ -1021,14 +1037,12 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
     savingsGoals: [goal],
     selectedSavingsGoalId: 'g-1',
     amount: 1200,
-    savingsDestination: 'spend_from_savings',
-    requireWithdrawalDestination: true,
     currency: 'PHP',
   });
   assert.equal(overWithdraw.valid, false);
   assert.equal(overWithdraw.missingTarget, 'savings_goal_balance');
 
-  // Valid withdrawal within goal balance passes for both Option A and Option B
+  // Valid withdrawal within goal balance passes directly without requiring a separate destination picker
   assert.equal(
     validateTransactionLinks({
       categoryId: 'savings_withdrawal',
@@ -1036,20 +1050,6 @@ test('validateTransactionLinks enforces loan checks, goal checks, withdrawal des
       savingsGoals: [goal],
       selectedSavingsGoalId: 'g-1',
       amount: 800,
-      savingsDestination: 'return_to_cash',
-      requireWithdrawalDestination: true,
-    }).valid,
-    true,
-  );
-  assert.equal(
-    validateTransactionLinks({
-      categoryId: 'savings_withdrawal',
-      loans: [],
-      savingsGoals: [goal],
-      selectedSavingsGoalId: 'g-1',
-      amount: 800,
-      savingsDestination: 'spend_from_savings',
-      requireWithdrawalDestination: true,
     }).valid,
     true,
   );
@@ -1288,6 +1288,100 @@ test('getConciseReminderBadge and sortDayReminderOccurrences map statuses and pr
     ['Rent', 'Alpha Paid'],
   );
 });
+
+test('buildGoalBalancePreview computes live Before/After balances and overflow checks for deposit and withdraw', () => {
+  const depositValid = buildGoalBalancePreview({
+    mode: 'deposit',
+    amount: 600,
+    availableMoneyLeftOver: 1500,
+    currentGoalSaved: 200,
+    goalTarget: 1000,
+  });
+  assert.equal(depositValid.moneyLeftOverBefore, 1500);
+  assert.equal(depositValid.moneyLeftOverAfter, 900);
+  assert.equal(depositValid.goalSavedBefore, 200);
+  assert.equal(depositValid.goalSavedAfter, 800);
+  assert.equal(depositValid.goalPercentAfter, 80);
+  assert.equal(depositValid.exceedsAvailable, false);
+
+  const depositTooHigh = buildGoalBalancePreview({
+    mode: 'deposit',
+    amount: 2000,
+    availableMoneyLeftOver: 1500,
+    currentGoalSaved: 200,
+    goalTarget: 1000,
+  });
+  assert.equal(depositTooHigh.moneyLeftOverAfter, -500);
+  assert.equal(depositTooHigh.exceedsAvailable, true);
+
+  const withdrawValid = buildGoalBalancePreview({
+    mode: 'withdraw',
+    amount: 250,
+    availableMoneyLeftOver: 900,
+    currentGoalSaved: 600,
+    goalTarget: 1000,
+  });
+  assert.equal(withdrawValid.moneyLeftOverBefore, 900);
+  assert.equal(withdrawValid.moneyLeftOverAfter, 1150);
+  assert.equal(withdrawValid.goalSavedBefore, 600);
+  assert.equal(withdrawValid.goalSavedAfter, 350);
+  assert.equal(withdrawValid.goalPercentAfter, 35);
+  assert.equal(withdrawValid.exceedsAvailable, false);
+
+  const withdrawTooHigh = buildGoalBalancePreview({
+    mode: 'withdraw',
+    amount: 700,
+    availableMoneyLeftOver: 900,
+    currentGoalSaved: 600,
+    goalTarget: 1000,
+  });
+  assert.equal(withdrawTooHigh.exceedsAvailable, true);
+});
+
+test('canCloseSavingsGoal, getActiveSavingsGoals, getClosedSavingsGoals, and getSavingsSummary enforce goal closure rules', () => {
+  const inProgress: SavingsGoal = {
+    id: 'g-1',
+    name: 'Emergency Fund',
+    targetAmount: 1000,
+    currentAmount: 800,
+  };
+  const reached: SavingsGoal = {
+    id: 'g-2',
+    name: 'Display Rack',
+    targetAmount: 1000,
+    currentAmount: 1000,
+  };
+  const alreadyClosed: SavingsGoal = {
+    id: 'g-3',
+    name: 'Old Freezer',
+    targetAmount: 2000,
+    currentAmount: 0,
+    status: 'closed',
+    closedAt: '2026-11-28',
+  };
+
+  assert.equal(canCloseSavingsGoal(inProgress), false);
+  assert.equal(canCloseSavingsGoal(reached), true);
+  assert.equal(canCloseSavingsGoal(alreadyClosed), false);
+
+  const allGoals = [inProgress, reached, alreadyClosed];
+  assert.deepEqual(
+    getActiveSavingsGoals(allGoals).map((g) => g.id),
+    ['g-1', 'g-2'],
+  );
+  assert.deepEqual(
+    getClosedSavingsGoals(allGoals).map((g) => g.id),
+    ['g-3'],
+  );
+
+  const summary = getSavingsSummary(allGoals);
+  assert.equal(summary.goalCount, 2);
+  assert.equal(summary.closedCount, 1);
+  assert.equal(summary.totalSaved, 1800);
+  assert.equal(summary.totalTarget, 2000);
+  assert.equal(summary.percentComplete, 90);
+});
+
 
 
 

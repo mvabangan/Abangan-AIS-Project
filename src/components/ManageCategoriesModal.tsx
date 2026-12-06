@@ -5,7 +5,7 @@ import type {
   CategoryDefinition,
   TransactionFlow,
 } from '../types/advisor.ts';
-import { canDeleteCategory } from '../utils/finance.ts';
+import { canDeleteCategory, isSavingsCategory } from '../utils/finance.ts';
 
 interface ManageCategoriesModalProps {
   isOpen: boolean;
@@ -34,10 +34,13 @@ export function ManageCategoriesModal({
 
   if (!isOpen) return null;
 
+  const regularCategories = categories.filter(
+    (cat) => isSavingsCategory(cat.id, categories) === null,
+  );
   const visibleCategories =
     flowFilter === 'all'
-      ? categories
-      : categories.filter((cat) => cat.flow === flowFilter);
+      ? regularCategories
+      : regularCategories.filter((cat) => cat.flow === flowFilter);
 
   const handleCreateCategory = (e: FormEvent) => {
     e.preventDefault();

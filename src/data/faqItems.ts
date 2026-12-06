@@ -11,7 +11,7 @@ export const ZARD_FAQ_ITEMS: FaqItem[] = [
     topic: 'Transactions',
     question: 'How do I record sales, expenses, or quick entries in chat?',
     answer:
-      'Use Record Transaction to pick Money In (Income) or Money Out (Expense), or type a short phrase directly in Chat with Zard like "1000 sales", "500 supplies", or "250 gas". Zard shows one Confirm Transaction card at a time so you can verify the category and save or cancel before starting another entry.',
+      'Use Record Transaction to log store Money In (Sales) and Money Out (Expenses or Loan Payments), or type a short phrase directly in Chat with Zard like "1000 sales", "500 supplies", or "500 deposit savings". Zard shows one Confirm Transaction card at a time so you can verify the category and save or cancel before starting another entry.',
   },
   {
     id: 'faq-categories-undo',
@@ -37,9 +37,9 @@ export const ZARD_FAQ_ITEMS: FaqItem[] = [
   {
     id: 'faq-savings',
     topic: 'Savings',
-    question: 'How do Savings Deposits, Withdrawals, and Purchases from Savings work?',
+    question: 'How do Savings Goals, Deposits, Withdrawals, and Closing a Goal work?',
     answer:
-      'Open Savings to create up to 10 goals. Savings Deposit (Money Out) sets cash aside from your available Money Left Over into a goal (you cannot deposit more than your current Money Left Over). You can withdraw from a goal anytime—whether 100% reached or in progress—up to its saved balance by choosing either Return to Money Left Over (Money In, adds cash back to your store) or Spend / Purchase Using Savings (deducts from the goal only without changing Money Left Over). Goals with a balance above zero must be withdrawn to zero before deleting.',
+      'Open Savings to create up to 10 active goals, and click any goal card to deposit, withdraw, or review that goal’s transfer history with a live Before & After preview. Savings Deposits (Money Out) move cash from your available Money Left Over into the goal, while Savings Withdrawals (Money In) move saved funds back into Money Left Over. Once a goal reaches 100% of its target, click Close Goal to return its saved cash back to Money Left Over and archive the goal cleanly.',
   },
   {
     id: 'faq-pet',

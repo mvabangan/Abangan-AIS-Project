@@ -22,10 +22,10 @@ test('sanitizeAnalyzePayload defaults cadence to all_time and preserves valid ca
   assert.equal(sanitizeAnalyzePayload({ cadence: 'invalid' }).cadence, 'all_time');
 });
 
-test('SYSTEM_INSTRUCTION enforces business-funded savings cash-flow rule, Option A/B rules, and weekly safe savings guidance', () => {
+test('SYSTEM_INSTRUCTION enforces business-funded savings cash-flow rule and weekly safe savings guidance', () => {
   assert.ok(SYSTEM_INSTRUCTION.includes('Savings Deposit = Money Out'));
-  assert.ok(SYSTEM_INSTRUCTION.includes('Return to Money Left Over'));
-  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Purchase (Option B'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('Savings Withdrawal (or closing a reached Savings Goal) = Money In'));
+  assert.ok(SYSTEM_INSTRUCTION.includes('ADDS back to Money Left Over'));
   assert.ok(SYSTEM_INSTRUCTION.includes('safely saved each week without hurting store needs'));
   assert.ok(SYSTEM_INSTRUCTION.includes('Even when cash flow or transaction entries are empty or zero'));
 });
@@ -118,7 +118,7 @@ test('buildAdvisorPromptContext treats Savings Deposit as Money Out and includes
   assert.ok(promptText.includes('1000 PHP of 5000 PHP target (4000 PHP remaining)'));
 });
 
-test('buildAdvisorPromptContext matches dashboard Money Left Over across sales, expenses, deposit, Option A return, Option B purchase, and due reminders', () => {
+test('buildAdvisorPromptContext matches dashboard Money Left Over across sales, expenses, deposit, savings withdrawal, legacy spend, and due reminders', () => {
   const payload = sanitizeAnalyzePayload({
     businessName: "MaVe's Store",
     cadence: 'all_time',
@@ -144,6 +144,7 @@ test('buildAdvisorPromptContext matches dashboard Money Left Over across sales, 
     ],
     savingsGoals: [
       { id: 'g1', name: 'Freezer', targetAmount: 10000, currentAmount: 150 },
+      { id: 'g2', name: 'Closed Stall Upgrade', targetAmount: 2000, currentAmount: 0, status: 'closed', closedAt: '2026-11-20' },
     ],
     reminders: [
       {
@@ -160,14 +161,18 @@ test('buildAdvisorPromptContext matches dashboard Money Left Over across sales, 
     ],
   });
 
-  const { promptText, summary } = buildAdvisorPromptContext(payload, '2026-11-29');
-  // 4000 sales - 1200 supplies - 300 bills - 0 recorded loan - 500 deposit + 200 return_to_cash = 2200 (150 savings_spend does not touch Money Left Over)
+  const { promptText, summary, formattedGoals } = buildAdvisorPromptContext(payload, '2026-11-29');
+  // 4000 sales - 1200 supplies - 300 bills - 0 recorded loan - 500 deposit + 200 withdrawal = 2200 (legacy 150 savings_spend does not touch Money Left Over)
   assert.equal(summary.existingLoanPayments, 0);
   assert.equal(summary.scheduledLoanObligations, 500);
   assert.equal(summary.savingsSpendFromLedger, 150);
   assert.equal(summary.netSurplusAfterHouseholdAndLoans, 2200);
+  assert.equal(formattedGoals.length, 1);
+  assert.equal(formattedGoals[0].id, 'g1');
+  assert.ok(!promptText.includes('Closed Stall Upgrade'));
   assert.ok(promptText.includes('Current Money Left Over (Exact Live Balance): 2200.00 PHP'));
-  assert.ok(promptText.includes('Savings Purchases / Option B Spent Directly From Savings (Reduces Goal Balance ONLY — does NOT change Money Left Over): 150.00 PHP'));
+  assert.ok(promptText.includes('Savings Withdrawals Returned to Cash (Money In — ADDS to Money Left Over): 200.00 PHP'));
+  assert.ok(promptText.includes('Historical Savings Purchases (Reduced Goal Balance ONLY — did NOT change Money Left Over): 150.00 PHP'));
   assert.ok(promptText.includes('Pay Electricity Bill (850.00 PHP) · 2026-11-30 · Due tomorrow · Monthly'));
   assert.ok(promptText.includes('Upcoming Scheduled Loan Obligations (store need to protect): 500.00 PHP'));
 });
